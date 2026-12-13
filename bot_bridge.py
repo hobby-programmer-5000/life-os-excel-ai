@@ -83,12 +83,28 @@ def _make_handler_class(db: DatabaseManager, engine: AssistantEngine, on_checkin
             self.end_headers()
             self.wfile.write(body)
 
+        def _drop_small_body(self):
+            """Read and discard a request body of up to MAX_BODY_BYTES before an error reply.
+            If the reply is sent while the body is still on its way, Windows resets the connection and the phone
+            shows a connection error instead of the 401 text. Waits at most 2 seconds for a body that never comes."""
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                return
+            if 0 < length <= MAX_BODY_BYTES:
+                try:
+                    self.connection.settimeout(2)
+                    self.rfile.read(length)
+                except OSError:
+                    pass
+
         def _authorized(self) -> bool:
             """Check the bearer token; answer 401 and return False when it is missing or wrong."""
             scheme, _, sent = self.headers.get("Authorization", "").partition(" ")
             if token and scheme.lower() == "bearer" and hmac.compare_digest(sent.strip().encode("utf-8"), token.encode("utf-8")):
                 return True
             self.close_connection = True
+            self._drop_small_body()
             self._send_json(
                 401,
                 {"status": "error", "error": tr("bridge_unauthorized", db.get_language())},

@@ -102,12 +102,16 @@ class TelegramBotRunner:
             prefer_bang=False,
         )
 
-    def handle_update_message(self, chat_id, text: str) -> str:
+    def handle_update_message(self, chat_id, text: str, chat_type: str = "private") -> str:
         """Owner check for one incoming message: only the chat saved as telegram_chat_id is processed.
-        While no chat ID is saved, the sender is only told their own chat ID. Other chats get no reply."""
+        While no chat ID is saved, the sender of a private chat is only told their own chat ID. Groups and channels
+        are not told theirs: saving a group's ID would let every member of that group write records.
+        Other chats get no reply."""
         allowed = str(self.db.get_setting("telegram_chat_id", "") or os.getenv("TELEGRAM_CHAT_ID", "")).strip()
         if str(chat_id) != allowed:
-            return "" if allowed else tr("tg_chat_id_hint", self.db.get_language(), chat_id=chat_id)
+            if allowed or chat_type != "private":
+                return ""
+            return tr("tg_chat_id_hint", self.db.get_language(), chat_id=chat_id)
         return self.handle_text_message(text)
 
     def _poll_loop(self):
@@ -130,10 +134,11 @@ class TelegramBotRunner:
                     for upd in data.get("result", []):
                         self._offset = upd["update_id"] + 1
                         message = upd.get("message") or {}
-                        chat_id = (message.get("chat") or {}).get("id")
+                        chat = message.get("chat") or {}
+                        chat_id = chat.get("id")
                         text = message.get("text")
                         if chat_id and text:
-                            reply = self.handle_update_message(chat_id, text)
+                            reply = self.handle_update_message(chat_id, text, str(chat.get("type") or ""))
                             if reply:
                                 self._send_reply(chat_id, reply)
                 else:

@@ -39,6 +39,27 @@ if sys.platform.startswith("win"):
 PROJECT_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(PROJECT_ROOT))
 
+# Keep the whole suite away from the real "run at sign-in" entry. The settings dialog saves through
+# WindowsAutostartManager; with the real HKCU ...\Run key it replaced an existing Life OS entry with
+# "<python.exe> <this test script>". Every read and write below goes to a throwaway key instead, and the exe
+# started by the E2E tests inherits the same two variables.
+if sys.platform.startswith("win"):
+    import atexit
+
+    _SANDBOX_REG_ROOT = rf"Software\LifeOS_Sandbox_Suite_{os.getpid()}"
+    os.environ["LIFE_OS_AUTOSTART_REG_KEY"] = _SANDBOX_REG_ROOT + r"\Run"
+    os.environ["LIFE_OS_APPROVED_REG_KEY"] = _SANDBOX_REG_ROOT + r"\StartupApproved"
+
+    def _remove_sandbox_registry():
+        import winreg
+        for sub in (os.environ["LIFE_OS_AUTOSTART_REG_KEY"], os.environ["LIFE_OS_APPROVED_REG_KEY"], _SANDBOX_REG_ROOT):
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+            except OSError:
+                pass
+
+    atexit.register(_remove_sandbox_registry)
+
 from generate_excel import build_life_os_workbook
 from ai_secretary import HABITS_CATALOG, LocalHabitNLP, LifeOSSecretary
 from database import DatabaseManager, resolve_base_dir
@@ -394,6 +415,99 @@ class TestBotConnectionsRegression(unittest.TestCase):
             self.assertTrue(requests.post(f"{base}/review", json={}, headers=auth, timeout=5).json()["excel_synced"])
         finally:
             bridge.stop()
+
+    def test_bot_bridge_refuses_requests_without_the_token(self):
+        events = []
+        bridge = BotBridgeServer(self.db, self.engine, host="127.0.0.1", port=0, on_checkin=lambda r: events.append(r))
+        ok, _ = bridge.start()
+        self.assertTrue(ok)
+        base = f"http://127.0.0.1:{bridge.port}"
+        auth = {"Authorization": f"Bearer {bridge.token}"}
+        checkin = {"message": "90분 딥워크 완료"}
+
+        def raw(request_head: bytes, body: bytes = b"", gap: float = 0.0) -> bytes:
+            """One request over a plain socket; the body can follow the headers after a pause, as phones send it."""
+            with socket.create_connection(("127.0.0.1", bridge.port), timeout=10) as s:
+                s.sendall(request_head)
+                if body:
+                    time.sleep(gap)
+                    s.sendall(body)
+                chunks = []
+                while True:
+                    part = s.recv(65536)
+                    if not part:
+                        break
+                    chunks.append(part)
+                return b"".join(chunks)
+
+        try:
+            self.assertGreaterEqual(len(bridge.token), 24)
+            self.assertEqual(requests.get(f"{base}/health", timeout=5).status_code, 200)
+            self.assertNotIn("access-control-allow-origin", {k.lower() for k in requests.get(f"{base}/health", timeout=5).headers})
+            for path in ("/stats", "/habits", "/review", "/unknown"):
+                self.assertEqual(requests.get(base + path, timeout=5).status_code, 401, path)
+            self.assertEqual(requests.get(f"{base}/stats", headers={"Authorization": "Bearer wrong"}, timeout=5).status_code, 401)
+            self.assertEqual(requests.get(f"{base}/stats", headers={"Authorization": bridge.token}, timeout=5).status_code, 401)
+            self.assertEqual(requests.get(f"{base}/stats", params={"token": bridge.token}, timeout=5).status_code, 401)
+            for path in ("/checkin", "/nudge", "/review"):
+                self.assertEqual(requests.post(base + path, json=checkin, timeout=5).status_code, 401, path)
+
+            # Body sent after the headers: the answer must still be the 401 text, not a reset connection.
+            body = json.dumps(checkin).encode("utf-8")
+            head = (f"POST /checkin HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+                    f"Content-Length: {len(body)}\r\n\r\n").encode("ascii")
+            for _ in range(5):
+                self.assertTrue(raw(head, body, gap=0.05).startswith(b"HTTP/1.0 401"))
+            # A body that is announced but never sent does not hold the reply back for long.
+            started = time.perf_counter()
+            self.assertTrue(raw(head).startswith(b"HTTP/1.0 401"))
+            self.assertLess(time.perf_counter() - started, 5)
+
+            self.assertEqual(events, [])
+            today = datetime.date.today().isoformat()
+            self.assertEqual([k for k, v in self.db.get_checks_for_date(today).items() if v.get("status") == 1], [])
+
+            # Announced size over the limit is refused before anything is read.
+            big = (f"POST /checkin HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {bridge.token}\r\n"
+                   f"Content-Length: {70 * 1024}\r\n\r\n").encode("ascii")
+            self.assertTrue(raw(big).startswith(b"HTTP/1.0 413"))
+
+            # A message that looks like a formula is stored in the workbook as text.
+            formula = '=HYPERLINK("http://example.invalid","x") 90분 딥워크 완료'
+            r = requests.post(f"{base}/checkin", json={"message": formula, "channel": "=cmd|x"}, headers=auth, timeout=10)
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(len(events), 1)
+            wb = openpyxl.load_workbook(self.xlsx)
+            try:
+                hits = [c for ws in wb for row in ws.iter_rows() for c in row
+                        if isinstance(c.value, str) and ("example.invalid" in c.value or c.value.startswith("=cmd"))]
+            finally:
+                wb.close()
+            self.assertGreaterEqual(len(hits), 2, "the message and the channel should both be in the log sheet")
+            self.assertEqual([c.coordinate for c in hits if c.data_type == "f"], [])
+        finally:
+            bridge.stop()
+
+    def test_telegram_bot_answers_only_the_saved_chat(self):
+        tg = TelegramBotRunner("123:ABC", self.db, self.engine)
+        today = datetime.date.today().isoformat()
+        done = lambda: sum(1 for v in self.db.get_checks_for_date(today).values() if v.get("status") == 1)  # noqa: E731
+        with patch.dict(os.environ, {"TELEGRAM_CHAT_ID": ""}):
+            # No chat ID saved yet: a private chat is told its ID and nothing is recorded.
+            hint = tg.handle_update_message(1111, "감사일기 작성")
+            self.assertIn("1111", hint)
+            self.assertEqual(done(), 0)
+            # A group is not told its ID: saving it would let every member write records.
+            for kind in ("group", "supergroup", "channel", ""):
+                self.assertEqual(tg.handle_update_message(-1001234, "감사일기 작성", kind), "", kind)
+            self.assertEqual(done(), 0)
+
+            self.db.set_setting("telegram_chat_id", "1111")
+            self.assertEqual(tg.handle_update_message(2222, "감사일기 작성"), "")
+            self.assertEqual(tg.handle_update_message(-1001234, "감사일기 작성", "group"), "")
+            self.assertEqual(done(), 0)
+            self.assertIn("감사일기", tg.handle_update_message(1111, "감사일기 작성"))
+            self.assertEqual(done(), 1)
 
     def test_telegram_bot_commands_and_edge_cases(self):
         tg = TelegramBotRunner("123:ABC", self.db, self.engine)
@@ -856,7 +970,8 @@ class TestBuiltExecutableLive(unittest.TestCase):
         for p in PROJECT_ROOT.rglob("*"):
             if not p.is_file() or p.suffix.lower() not in (".py", ".md", ".txt", ".example"):
                 continue
-            if any(part in p.parts for part in (".git", "__pycache__", "build", "dist")):
+            # .venv / venv: third-party packages installed for a local build are not this repository's files
+            if any(part in p.parts for part in (".git", "__pycache__", "build", "dist", ".venv", "venv")):
                 continue
             txt = p.read_text(encoding="utf-8", errors="ignore")
             for label, pat in secret_patterns.items():
