@@ -127,7 +127,7 @@ Google Research의 **Harness²**는 LLM 자체를 수정하는 대신 모델을 
 
 1. **Step 1: Propose (아키텍처 명세)** — 본 문서에 스키마·UI·OS/Sync 계약 정의.
 2. **Step 2: Probe (단위 프로브 검증)** — [`probe_harness.py`](probe_harness.py) 및 격리 샌드박스 프로브를 통해 SQLite 날짜 이동, 레지스트리 안전성, Excel 동기화, Tkinter UI를 독립 실측 검증.
-3. **Step 3: Compose (프로덕션 통합 조립 & 자동 회귀)** — [`main_app.py`](main_app.py)로 통합 조립 후 [`build_exe.py`](build_exe.py)로 `LifeOS_Assistant_v2.exe` 빌드, [`test_regression_suite.py`](test_regression_suite.py)(25개) 및 [`test_e2e_scenarios.py`](test_e2e_scenarios.py)(7단계)로 상시 검증.
+3. **Step 3: Compose (프로덕션 통합 조립 & 자동 회귀)** — [`main_app.py`](main_app.py)로 통합 조립 후 [`build_exe.py`](build_exe.py)로 `LifeOS_Assistant_v2.exe` 빌드, [`test_regression_suite.py`](test_regression_suite.py)(31개) 및 [`test_e2e_scenarios.py`](test_e2e_scenarios.py)(7단계)로 상시 검증.
 
 ---
 

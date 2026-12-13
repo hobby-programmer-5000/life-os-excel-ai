@@ -79,6 +79,8 @@ No Python installation required — double-click to launch; `life_os.db` and `Li
 
 > **Windows SmartScreen & Integrity Note:** Because this independent open-source binary is not signed with a paid EV/OV certificate, Windows SmartScreen may show *"Windows protected your PC"* on first launch (`More info` → `Run anyway`). You can verify file integrity against the SHA-256 hash listed in the release notes (`certutil -hashfile LifeOS_Assistant_v2.exe SHA256`) or inspect and build directly from source via [`build_exe.py`](build_exe.py).
 
+> **Updating from v2.0.0:** replace the `.exe` and keep `life_os.db` next to it. Since v2.0.1 the bots and the webhook bridge answer only their owner: enter **My Chat ID** (Telegram; send the bot any message and it replies with the number) and **My User ID** (Discord) in *Mobile Bot & Webhook Settings*, and send `Authorization: Bearer <Token>` from phone shortcuts. Until then the Discord bot does not start and says why, and the bridge answers `401`. The first Excel sync also turns check-in text that v2.0.0 stored as a live formula in the log sheet into plain text; a copy of the workbook as it was, formulas included, is kept next to it as `<workbook name>.before-formula-fix.xlsx`, and you can delete it once you no longer need it. Details: [`BOT_INTEGRATION_GUIDE.md`](BOT_INTEGRATION_GUIDE.md).
+
 ### Option B: Run from Source
 ```bash
 git clone <repository-url>

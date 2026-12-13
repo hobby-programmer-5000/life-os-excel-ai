@@ -37,6 +37,20 @@ except ImportError:
     winsound = None
 
 
+def open_url(url: str):
+    """Open a web page in the default browser.
+    On Windows this asks the shell directly. webbrowser.open would first look for firefox, chrome and other
+    browsers by name, the current folder included, to keep them as fallbacks."""
+    if sys.platform.startswith("win"):
+        try:
+            os.startfile(url)
+        except OSError:
+            pass
+        return
+    import webbrowser
+    webbrowser.open(url)
+
+
 def _bind_cross_platform_scroll(widget, canvas):
     """Bind mouse wheel scrolling across Windows, macOS, and Linux."""
     def _on_wheel(event):
@@ -1546,7 +1560,6 @@ class FloatingAssistantWidget:
     # --- Mobile Bot & Webhook Bridge Settings ---
     def open_bot_settings_dialog(self):
         import threading
-        import webbrowser
 
         if self._bot_settings_win and self._bot_settings_win.winfo_exists():
             self._bot_settings_win.lift()
@@ -1617,6 +1630,8 @@ class FloatingAssistantWidget:
         lbl_live = tk.Label(st_card, text=self._t("bot_status_loading"), font=(f_fam, 8), bg=self.c_card, fg=self.c_sub,
                             justify=tk.LEFT, anchor="w", padx=10, pady=6)
         lbl_live.pack(fill=tk.X)
+        # A reason such as "Discord User ID is not set ..." is longer than the card: wrap it instead of cutting it off.
+        lbl_live.bind("<Configure>", lambda e: lbl_live.config(wraplength=max(200, e.width - 24)))
 
         def refresh_status_label():
             if self.get_bot_status:
@@ -1651,7 +1666,7 @@ class FloatingAssistantWidget:
             activebackground=self.c_border, activeforeground=self.c_text,
             relief=tk.FLAT, bd=0, highlightbackground=self.c_border, highlightthickness=1,
             padx=8, pady=3, cursor="hand2",
-            command=lambda: webbrowser.open("https://t.me/BotFather"),
+            command=lambda: open_url("https://t.me/BotFather"),
         )
         btn_tg_portal.pack(side=tk.RIGHT)
         self._bind_hover(btn_tg_portal, self.c_surface_alt, self.c_border)
@@ -1733,7 +1748,7 @@ class FloatingAssistantWidget:
             activebackground=self.c_border, activeforeground=self.c_text,
             relief=tk.FLAT, bd=0, highlightbackground=self.c_border, highlightthickness=1,
             padx=8, pady=3, cursor="hand2",
-            command=lambda: webbrowser.open("https://discord.com/developers/applications"),
+            command=lambda: open_url("https://discord.com/developers/applications"),
         )
         btn_dc_portal.pack(side=tk.RIGHT)
         self._bind_hover(btn_dc_portal, self.c_surface_alt, self.c_border)

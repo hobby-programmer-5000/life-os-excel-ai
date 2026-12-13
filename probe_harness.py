@@ -24,7 +24,11 @@ if sys.platform.startswith("win"):
         pass
 
 BASE_DIR = Path(__file__).resolve().parent
-DB_PATH = BASE_DIR / "life_os.db"
+# A database of the probe's own in a temporary folder: the rows written below must not land in a real life_os.db.
+import atexit, shutil, tempfile
+_PROBE_DIR = Path(tempfile.mkdtemp(prefix="lifeos_probe_"))
+atexit.register(shutil.rmtree, _PROBE_DIR, ignore_errors=True)
+DB_PATH = _PROBE_DIR / "life_os.db"
 
 def probe_storage_and_timeline():
     print("\n[Probe 1] Storage Harness : SQLite 타임라인 & 과거/미래 날짜 탐색 검증")
@@ -113,9 +117,17 @@ def probe_os_autostart_logic():
     print("\n[Probe 3] OS Integration Harness : 윈도우 시작프로그램 제어 로직 검증")
     try:
         import winreg
-        key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ) as key:
-            print("  ✅ Windows Run 레지스트리 접근 권한 정상 확인")
+        # A throwaway key under HKCU: the probe checks that this user can create and read a key there
+        # without opening the real ...\CurrentVersion\Run entry.
+        key_path = rf"Software\LifeOS_Sandbox_Probe_{os.getpid()}"
+        try:
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ | winreg.KEY_SET_VALUE):
+                print("  ✅ Windows 레지스트리(HKCU) 접근 권한 정상 확인")
+        finally:
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key_path)
+            except OSError:
+                pass
     except Exception as e:
         print(f"  [!] 레지스트리 확인 (시뮬레이션 모드 지원): {e}")
     return True

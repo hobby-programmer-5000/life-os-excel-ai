@@ -103,7 +103,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
 
 1. **Step 1: Propose (設計契約策定)** — 本仕様書によるスキーマ・UI・OS契約の明文化。
 2. **Step 2: Probe (モジュール個別プローブ)** — [`probe_harness.py`](probe_harness.py) および隔離テストにより DB 時間移動・レジストリ安全性・Excel 同期・GUI 描画を独立検証。
-3. **Step 3: Compose (統合組み立てと継続テスト)** — [`main_app.py`](main_app.py) へ統合し [`build_exe.py`](build_exe.py) で EXE 化、[`test_regression_suite.py`](test_regression_suite.py)（25件）と [`test_e2e_scenarios.py`](test_e2e_scenarios.py)（7段階）で全体検証。
+3. **Step 3: Compose (統合組み立てと継続テスト)** — [`main_app.py`](main_app.py) へ統合し [`build_exe.py`](build_exe.py) で EXE 化、[`test_regression_suite.py`](test_regression_suite.py)（31件）と [`test_e2e_scenarios.py`](test_e2e_scenarios.py)（7段階）で全体検証。
 
 ---
 

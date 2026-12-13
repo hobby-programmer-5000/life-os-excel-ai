@@ -37,6 +37,8 @@ GitHub **[Releases](https://github.com/hobby-programmer-5000/life-os-excel-ai/re
 
 > **Windows SmartScreen ＆ 整合性確認:** 有料コード署名証明書を持たない個人オープンソース製バイナリのため、初回起動時に「Windows によって PC が保護されました」と表示される場合があります（「詳細情報」→「実行」）。各リリースの SHA-256 ハッシュ（`certutil -hashfile LifeOS_Assistant_v2.exe SHA256`）で検証するか、[`build_exe.py`](build_exe.py) でソースから直接ビルドできます。
 
+> **v2.0.0 からの更新:** `.exe` だけを置き換え、`life_os.db` はそのまま隣に残します。v2.0.1 以降、Bot と Webhook ブリッジは持ち主にだけ応答します。*モバイルBot / Webhook設定* で **自分の Chat ID**（Telegram。Bot に何かメッセージを送ると番号を返します）と **自分の User ID**（Discord）を入力し、スマホのショートカットには `Authorization: Bearer <トークン>` ヘッダーを付けてください。それまでは Discord Bot は起動せず理由を表示し、ブリッジは `401` を返します。また最初の Excel 同期のとき、v2.0.0 がログシートに数式として保存したチェックイン文をただのテキストに変えます。変更前のブック（数式を含むそのまま）は同じフォルダーに `<ブック名>.before-formula-fix.xlsx` として残り、不要になれば削除してかまいません。詳細: [`BOT_INTEGRATION_GUIDE.ja.md`](BOT_INTEGRATION_GUIDE.ja.md)。
+
 ### 方法 B: ソースコードから実行（Windows / macOS / Linux）
 ```bash
 git clone <repository-url>

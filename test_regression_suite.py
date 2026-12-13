@@ -360,6 +360,16 @@ class TestSQLiteAndBidirectionalSync(unittest.TestCase):
                     pass
 
 
+def cells_of(path, sheet, coordinates):
+    """(value, data_type) of the given (row, column) cells of one sheet of a saved workbook."""
+    book = openpyxl.load_workbook(path)
+    try:
+        ws = book[sheet]
+        return {(r, c): (ws.cell(row=r, column=c).value, ws.cell(row=r, column=c).data_type) for r, c in coordinates}
+    finally:
+        book.close()
+
+
 class TestBotConnectionsRegression(unittest.TestCase):
     """4. HTTP 웹훅 브릿지 & 텔레그램 봇 핸들러 (+ 실서버 연결) 테스트"""
 
@@ -487,6 +497,147 @@ class TestBotConnectionsRegression(unittest.TestCase):
             self.assertEqual([c.coordinate for c in hits if c.data_type == "f"], [])
         finally:
             bridge.stop()
+
+    def test_bot_bridge_bad_bodies_preflight_and_idle_connections(self):
+        import bot_bridge
+        old_timeout = bot_bridge.REQUEST_TIMEOUT_SECONDS
+        bot_bridge.REQUEST_TIMEOUT_SECONDS = 1  # read when the server is started
+        events = []
+        bridge = BotBridgeServer(self.db, self.engine, host="127.0.0.1", port=0, on_checkin=lambda r: events.append(r))
+        try:
+            ok, _ = bridge.start()
+            self.assertTrue(ok)
+            base = f"http://127.0.0.1:{bridge.port}"
+            auth = {"Authorization": f"Bearer {bridge.token}", "Content-Type": "application/json"}
+
+            # JSON that is not an object used to end the connection without an answer.
+            for path in ("/checkin", "/nudge", "/review"):
+                for body in (b"[]", b"null", b"5", b'"text"', b"{not json"):
+                    r = requests.post(base + path, data=body, headers=auth, timeout=5)
+                    self.assertEqual(r.status_code, 400, (path, body))
+                    self.assertEqual(r.json().get("status"), "error")
+            self.assertEqual(events, [])
+            # The server still answers afterwards.
+            self.assertEqual(requests.post(f"{base}/nudge", json={}, headers=auth, timeout=5).status_code, 200)
+
+            # A browser preflight is refused (501) and gets no CORS header, with or without the token.
+            for headers in ({}, auth, {"Origin": "http://example.invalid", "Access-Control-Request-Method": "POST"}):
+                r = requests.options(f"{base}/checkin", headers=headers, timeout=5)
+                self.assertEqual(r.status_code, 501)
+                self.assertEqual([k for k in r.headers if k.lower().startswith("access-control-")], [])
+
+            # A connection that sends nothing is closed by the server instead of holding a thread.
+            with socket.create_connection(("127.0.0.1", bridge.port), timeout=10) as s:
+                started = time.perf_counter()
+                self.assertEqual(s.recv(1024), b"")
+                self.assertLess(time.perf_counter() - started, 6)
+            # So is one that announces a body and never sends it (with a valid token, so the body is waited for).
+            head = (f"POST /checkin HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {bridge.token}\r\n"
+                    f"Content-Length: 20\r\n\r\n").encode("ascii")
+            with socket.create_connection(("127.0.0.1", bridge.port), timeout=10) as s:
+                s.sendall(head)
+                started = time.perf_counter()
+                self.assertEqual(s.recv(1024), b"")
+                self.assertLess(time.perf_counter() - started, 6)
+            self.assertEqual(requests.get(f"{base}/health", timeout=5).status_code, 200)
+        finally:
+            bridge.stop()
+            bot_bridge.REQUEST_TIMEOUT_SECONDS = old_timeout
+
+    def test_log_rows_stored_as_formulas_by_v2_0_0_become_text(self):
+        self.assertTrue(self.db.sync_to_excel()[0])
+        backup = self.xlsx.with_name(self.xlsx.stem + ".before-formula-fix" + self.xlsx.suffix)
+        self.assertFalse(backup.exists(), "no copy is made while there is nothing to fix")
+
+        # What v2.0.0 left behind: channel and message written as they came, so "=..." is a live formula.
+        wb = openpyxl.load_workbook(self.xlsx)
+        try:
+            ws_log = self.db._find_sheet(wb, "log")
+            log_title = ws_log.title
+            first = max(ws_log.max_row + 1, 5)
+            ws_log.cell(row=first, column=2, value="2026-11-12 09:00")
+            ws_log.cell(row=first, column=3, value="=cmd|x")
+            ws_log.cell(row=first, column=4, value='=HYPERLINK("http://example.invalid","x")')
+            ws_log.cell(row=first + 1, column=2, value="2026-11-12 09:05")
+            ws_log.cell(row=first + 1, column=3, value="Telegram")
+            ws_log.cell(row=first + 1, column=4, value="plain message")
+            ws_log.cell(row=first, column=9, value="=1+1")      # outside the two text columns: left alone
+            ws_log.cell(row=3, column=4, value="=2+2")          # above the data rows: left alone
+            self.assertEqual(ws_log.cell(row=first, column=4).data_type, "f")
+            wb.save(self.xlsx)
+        finally:
+            wb.close()
+
+        ok, _ = self.db.sync_to_excel()
+        self.assertTrue(ok)
+
+        def cells(path):
+            book = openpyxl.load_workbook(path)
+            try:
+                ws = book[log_title]
+                return {(r, c): (ws.cell(row=r, column=c).value, ws.cell(row=r, column=c).data_type)
+                        for r in (3, first, first + 1) for c in (3, 4, 9)}
+            finally:
+                book.close()
+
+        after = cells(self.xlsx)
+        self.assertEqual(after[(first, 3)], ("=cmd|x", "s"))
+        self.assertEqual(after[(first, 4)], ('=HYPERLINK("http://example.invalid","x")', "s"))
+        self.assertEqual(after[(first + 1, 4)], ("plain message", "s"))
+        self.assertEqual(after[(first, 9)], ("=1+1", "f"))
+        self.assertEqual(after[(3, 4)], ("=2+2", "f"))
+
+        # The copy made before the change still has the formulas.
+        self.assertTrue(backup.exists())
+        self.assertEqual(cells(backup)[(first, 4)][1], "f")
+        kept = backup.read_bytes()
+        # A formula that turns up later is fixed too, and the first copy is not replaced by a newer one.
+        wb = openpyxl.load_workbook(self.xlsx)
+        try:
+            wb[log_title].cell(row=first + 2, column=4, value="=3+3")
+            wb.save(self.xlsx)
+        finally:
+            wb.close()
+        self.assertTrue(self.db.sync_to_excel()[0])
+        self.assertEqual(cells_of(self.xlsx, log_title, [(first + 2, 4)])[(first + 2, 4)], ("=3+3", "s"))
+        self.assertEqual(backup.read_bytes(), kept)
+        self.assertEqual(cells(self.xlsx)[(first, 4)][1], "s")
+
+    def test_formula_fix_leaves_other_sheets_alone_and_needs_its_backup(self):
+        self.assertTrue(self.db.sync_to_excel()[0])
+        backup = self.xlsx.with_name(self.xlsx.stem + ".before-formula-fix" + self.xlsx.suffix)
+
+        # 1. No copy can be made: the formulas stay, and the sync still succeeds.
+        wb = openpyxl.load_workbook(self.xlsx)
+        try:
+            ws_log = self.db._find_sheet(wb, "log")
+            log_title = ws_log.title
+            row = max(ws_log.max_row + 1, 5)
+            ws_log.cell(row=row, column=4, value="=4+4")
+            wb.save(self.xlsx)
+        finally:
+            wb.close()
+        with patch("database.shutil.copy2", side_effect=PermissionError("no copy")):
+            self.assertTrue(self.db.sync_to_excel()[0])
+        self.assertEqual(cells_of(self.xlsx, log_title, [(row, 4)])[(row, 4)], ("=4+4", "f"))
+        self.assertFalse(backup.exists())
+        self.assertEqual([p.name for p in self.xlsx.parent.glob("*.tmp")], [])
+
+        # 2. The log sheet is not found by name, so the fifth sheet is someone else's: its formulas stay.
+        wb = openpyxl.load_workbook(self.xlsx)
+        try:
+            wb[log_title].title = "old log"
+            mine = wb.create_sheet("My budget", 4)
+            mine.cell(row=5, column=3, value="=B5*2")
+            mine.cell(row=7, column=4, value="=C7+1")
+            wb.save(self.xlsx)
+        finally:
+            wb.close()
+        self.assertTrue(self.db.sync_to_excel()[0])
+        self.assertEqual(cells_of(self.xlsx, "My budget", [(5, 3), (7, 4)]),
+                         {(5, 3): ("=B5*2", "f"), (7, 4): ("=C7+1", "f")})
+        self.assertEqual(cells_of(self.xlsx, "old log", [(row, 4)])[(row, 4)], ("=4+4", "f"))
+        self.assertFalse(backup.exists())
 
     def test_telegram_bot_answers_only_the_saved_chat(self):
         tg = TelegramBotRunner("123:ABC", self.db, self.engine)

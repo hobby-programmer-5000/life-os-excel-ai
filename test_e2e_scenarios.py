@@ -25,6 +25,25 @@ if sys.platform.startswith("win"):
     except Exception:
         pass
 
+# Step 5 asks WindowsAutostartManager whether run-at-sign-in is on. Point it at a throwaway registry key so this
+# script never reads or writes the real HKCU ...\Run entry (same variables as test_regression_suite.py).
+if sys.platform.startswith("win"):
+    import atexit
+
+    _SANDBOX_REG_ROOT = rf"Software\LifeOS_Sandbox_E2E_{os.getpid()}"
+    os.environ["LIFE_OS_AUTOSTART_REG_KEY"] = _SANDBOX_REG_ROOT + r"\Run"
+    os.environ["LIFE_OS_APPROVED_REG_KEY"] = _SANDBOX_REG_ROOT + r"\StartupApproved"
+
+    def _remove_sandbox_registry():
+        import winreg
+        for sub in (os.environ["LIFE_OS_AUTOSTART_REG_KEY"], os.environ["LIFE_OS_APPROVED_REG_KEY"], _SANDBOX_REG_ROOT):
+            try:
+                winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+            except OSError:
+                pass
+
+    atexit.register(_remove_sandbox_registry)
+
 from database import DatabaseManager
 from assistant_engine import AssistantEngine, WindowsAutostartManager
 

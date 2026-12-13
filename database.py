@@ -14,12 +14,14 @@ import sqlite3
 import datetime
 import threading
 import subprocess
+import shutil
 import contextlib
 from pathlib import Path
 import openpyxl
 from i18n import resolve_language, tr, SHEET_CANDIDATES
 
 EXCEL_LOCK = threading.RLock()
+LOG_FIRST_DATA_ROW = 5  # the log sheet has its banner in row 2 and its headers in row 4
 
 # Cross-platform Base Directory Resolution (PyInstaller & cloned repo portable)
 def resolve_base_dir():
@@ -268,6 +270,42 @@ class DatabaseManager:
         if len(wb.sheetnames) >= 5 and kind in idx_map:
             return wb[wb.sheetnames[idx_map[kind]]]
         return None
+
+    @staticmethod
+    def _log_formula_cells(ws_log) -> list:
+        """Cells of the log sheet where v2.0.0 stored outside text as a live formula.
+        v2.0.0 wrote the channel (column C) and the message (column D) as they came from a bot or the webhook, so
+        a message starting with "=" became a formula. Only those two columns, below the header row, are looked at."""
+        found = []
+        for row in ws_log.iter_rows(min_row=LOG_FIRST_DATA_ROW, min_col=3, max_col=4):
+            for cell in row:
+                # A plain "=..." string only: that is all v2.0.0 could write. Array and table formulas are objects.
+                if getattr(cell, "data_type", None) == "f" and isinstance(cell.value, str):
+                    found.append(cell)
+        return found
+
+    @staticmethod
+    def _formula_cells_to_text(cells, workbook_path: Path) -> int:
+        """Turn the given formula cells back into the text that was sent. Returns how many were changed.
+        Before the first change a copy of the workbook is kept next to it as '<name>.before-formula-fix.xlsx';
+        if that copy cannot be made, nothing is changed."""
+        if not cells:
+            return 0
+        backup = workbook_path.with_name(workbook_path.stem + ".before-formula-fix" + workbook_path.suffix)
+        if not backup.exists():
+            # Copy under another name first, so a copy that stops halfway is never taken for the backup.
+            partial = backup.with_name(backup.name + ".tmp")
+            try:
+                shutil.copy2(workbook_path, partial)
+                os.replace(partial, backup)
+            except OSError:
+                with contextlib.suppress(OSError):
+                    partial.unlink()
+                return 0
+        for cell in cells:
+            cell.data_type = "s"  # the value, a "=..." string, stays as it is
+        return len(cells)
+
     def get_setting(self, key: str, default=None):
         with self._get_connection() as conn:
             cur = conn.cursor()
@@ -608,6 +646,14 @@ class DatabaseManager:
 
                 # Append to AI Bot Integration Log sheet when check-in event occurred
                 ws_log = self._find_sheet(wb, "log")
+                if ws_log is not None and ws_log.title in SHEET_CANDIDATES.get("log", []):
+                    # Rows written by v2.0.0 may still hold a message as a live formula: store them as text too.
+                    # Only in a sheet found by its name: the fifth-sheet fallback above could be a sheet of the
+                    # user's own. A failure here must not stop the sync.
+                    try:
+                        self._formula_cells_to_text(self._log_formula_cells(ws_log), target_path)
+                    except Exception:
+                        pass
                 if log_entry and ws_log is not None:
                     next_row = ws_log.max_row + 1
                     matched = log_entry.get("matched_names") or []

@@ -127,7 +127,7 @@ This project maps that separation directly into local desktop software engineeri
 
 1. **Step 1: Propose (Architecture Spec)** — Formalize schema, UI state machine, and OS/sync contracts in this document.
 2. **Step 2: Probe (Isolated Component Probing)** — Implemented in [`probe_harness.py`](probe_harness.py) plus sandboxed unit/integration probes verifying SQLite timeline traversal, Windows Registry auto-start safety, Excel sync, and Tkinter UI packing/date labels.
-3. **Step 3: Compose (Production Assembly & Continuous Verification)** — Assembled cleanly in [`main_app.py`](main_app.py), packaged via [`build_exe.py`](build_exe.py) (`LifeOS_Assistant_v2.exe`), and verified via [`test_regression_suite.py`](test_regression_suite.py) (25 tests) and [`test_e2e_scenarios.py`](test_e2e_scenarios.py) (7 steps).
+3. **Step 3: Compose (Production Assembly & Continuous Verification)** — Assembled cleanly in [`main_app.py`](main_app.py), packaged via [`build_exe.py`](build_exe.py) (`LifeOS_Assistant_v2.exe`), and verified via [`test_regression_suite.py`](test_regression_suite.py) (31 tests) and [`test_e2e_scenarios.py`](test_e2e_scenarios.py) (7 steps).
 
 ---
 

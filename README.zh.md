@@ -37,6 +37,8 @@
 
 > **Windows SmartScreen 与哈希校验说明：** 本程序为无付费商业签名的个人开源软件，首次运行时可能会弹出 *"Windows 已保护你的电脑"* 提示（点击 `更多信息` → `仍要运行` 即可）。您可通过发布页公布的 SHA-256 校验和（`certutil -hashfile LifeOS_Assistant_v2.exe SHA256`）核对文件完整性，或使用 [`build_exe.py`](build_exe.py) 从源码自行编译。
 
+> **从 v2.0.0 升级：** 只替换 `.exe`，`life_os.db` 保留在旁边。从 v2.0.1 起，机器人和 Webhook 网桥只回应主人。请在 *移动机器人 / Webhook 设置* 中填写 **我的 Chat ID**（Telegram，给机器人发任意消息即可得到该数字）和 **我的 User ID**（Discord），并在手机快捷指令中加入请求头 `Authorization: Bearer <令牌>`。在此之前 Discord 机器人不会启动并会说明原因，网桥返回 `401`。另外，首次与 Excel 同步时，v2.0.0 在日志工作表中存成公式的打卡文字会改为纯文本；修改前的工作簿（仍含公式）会以 `<工作簿名>.before-formula-fix.xlsx` 保留在同一文件夹，不再需要时可以删除。详情：[`BOT_INTEGRATION_GUIDE.zh.md`](BOT_INTEGRATION_GUIDE.zh.md)。
+
 ### 方式 B：从源码运行（Windows / macOS / Linux）
 ```bash
 git clone <repository-url>

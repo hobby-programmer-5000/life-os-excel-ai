@@ -54,6 +54,7 @@ def _resolve_target_date(payload: dict) -> str:
 
 
 MAX_BODY_BYTES = 64 * 1024
+REQUEST_TIMEOUT_SECONDS = 15
 
 
 def ensure_webhook_token(db) -> str:
@@ -68,6 +69,9 @@ def ensure_webhook_token(db) -> str:
 
 def _make_handler_class(db: DatabaseManager, engine: AssistantEngine, on_checkin=None, token: str = ""):
     class BotWebhookHandler(BaseHTTPRequestHandler):
+        # A connection that sends nothing is closed after this many seconds, so it cannot hold a thread for good.
+        timeout = REQUEST_TIMEOUT_SECONDS
+
         def log_message(self, format, *args):
             # Quiet standard HTTP access logging inside headless GUI exe
             if getattr(sys, "stdout", None) and not getattr(sys, "frozen", False):
@@ -179,11 +183,19 @@ def _make_handler_class(db: DatabaseManager, engine: AssistantEngine, on_checkin
                 self.close_connection = True
                 self._send_json(413, {"status": "error", "error": tr("bridge_too_large", lang)})
                 return
-            raw_body = self.rfile.read(content_length) if content_length > 0 else b""
+            try:
+                raw_body = self.rfile.read(content_length) if content_length > 0 else b""
+            except OSError:
+                # The body did not arrive within REQUEST_TIMEOUT_SECONDS.
+                self.close_connection = True
+                return
 
             try:
                 payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
             except Exception:
+                payload = None
+            if not isinstance(payload, dict):
+                # Not JSON, or JSON that is not an object ([], null, 5): the handlers below read keys from it.
                 self._send_json(400, {"status": "error", "error": tr("bridge_invalid_json", lang)})
                 return
 
@@ -296,7 +308,7 @@ def run_bridge(port=8080, host="127.0.0.1"):
     print(f"🤖 [Life OS AI 비서] 통합 웹훅 브릿지 가동 중 ({host}:{port})")
     print(f"👉 상태 확인: http://localhost:{port}/health")
     print(f"👉 체크인 POST: http://localhost:{port}/checkin")
-    print(f"🔑 /health 외 모든 요청에 필요한 헤더: Authorization: Bearer {bridge.token}")
+    print(f"🔑 / 와 /health 외 모든 요청에 필요한 헤더: Authorization: Bearer {bridge.token}")
     print("   (SQLite DB ↔ 데스크톱 위젯 ↔ 엑셀 실시간 통합 동기화 활성)")
     print("=" * 65)
     try:

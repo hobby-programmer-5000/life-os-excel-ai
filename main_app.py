@@ -17,7 +17,7 @@ from hotkey_manager import GlobalHotkeyManager
 from bot_bridge import BotBridgeServer
 from telegram_bot import TelegramBotRunner
 from discord_bot import DiscordBotRunner
-from i18n import tr
+from i18n import tr, get_app_name
 import i18n_habits  # Ensure PyInstaller bundles 35-habit catalog
 import i18n_personas  # Ensure PyInstaller bundles 4-language persona catalog
 
@@ -63,6 +63,8 @@ def main():
     widget = None
     hotkey = None
     services = {"bridge": None, "telegram": None, "discord": None}
+    # Why an enabled service did not start (for example "Discord User ID is not set"). Shown on the status card.
+    start_errors = {}
 
     def on_remote_checkin(res):
         if widget:
@@ -74,6 +76,7 @@ def main():
             if services[svc_key]:
                 services[svc_key].stop()
                 services[svc_key] = None
+        start_errors.clear()
 
         status_notes = []
 
@@ -86,6 +89,8 @@ def main():
             bridge = BotBridgeServer(db, engine, host=host, port=port, on_checkin=on_remote_checkin)
             ok, msg = bridge.start()
             services["bridge"] = bridge if ok else None
+            if not ok:
+                start_errors["bridge"] = msg
             status_notes.append(msg)
 
         if db.get_setting("telegram_enabled", "false") == "true":
@@ -93,6 +98,8 @@ def main():
             tg = TelegramBotRunner(token, db, engine, on_checkin=on_remote_checkin)
             ok, msg = tg.start()
             services["telegram"] = tg if ok else None
+            if not ok:
+                start_errors["telegram"] = msg
             status_notes.append(msg)
 
         if db.get_setting("discord_enabled", "false") == "true":
@@ -103,6 +110,8 @@ def main():
                                   allowed_user_id=dc_user)
             ok, msg = dc.start()
             services["discord"] = dc if ok else None
+            if not ok:
+                start_errors["discord"] = msg
             status_notes.append(msg)
 
         return status_notes
@@ -116,11 +125,11 @@ def main():
         connecting = tr("bot_connecting", lang)
         return {
             "webhook_running": bool(b and b.is_running),
-            "webhook_url": f"http://{b.host}:{b.port}" if (b and b.is_running) else stopped,
+            "webhook_url": f"http://{b.host}:{b.port}" if (b and b.is_running) else (start_errors.get("bridge") or stopped),
             "telegram_running": bool(t and t.is_running),
-            "telegram_info": (t.bot_username or connecting) if (t and t.is_running) else (t.last_error if t else stopped),
+            "telegram_info": (t.bot_username or connecting) if (t and t.is_running) else (t.last_error if t else (start_errors.get("telegram") or stopped)),
             "discord_running": bool(d and d.is_running),
-            "discord_info": (d.bot_username or connecting) if (d and d.is_running) else (d.last_error if d else stopped),
+            "discord_info": (d.bot_username or connecting) if (d and d.is_running) else (d.last_error if d else (start_errors.get("discord") or stopped)),
         }
 
     def toggle_show():
@@ -191,6 +200,15 @@ def main():
 
     # 7. Start Mobile Bot / Webhook Services if enabled
     refresh_bot_services()
+    # An enabled service that could not start says why once, instead of only showing "stopped" in the settings.
+    # Sent a few seconds later: the tray icon that shows the toast is still starting.
+    def notify_start_errors():
+        # One notification for all reasons (a second one would replace the first), and only if toasts are on.
+        if start_errors and db.get_setting("toast_enabled", "true") == "true":
+            on_toast_notify(get_app_name(db.get_language()), "\n".join(start_errors.values()))
+
+    if start_errors:
+        root.after(4000, notify_start_errors)
 
     # 8. Run Tkinter Mainloop
     try:

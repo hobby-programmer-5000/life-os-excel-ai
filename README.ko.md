@@ -67,6 +67,8 @@ GitHub **[Releases](https://github.com/hobby-programmer-5000/life-os-excel-ai/re
 
 > **Windows SmartScreen & 무결성 확인 안내:** 유료 코드 서명 인증서가 없는 순수 오픈소스 `.exe`이므로 첫 실행 시 *"Windows의 PC 보호"* 창이 표시될 수 있습니다(`추가 정보` → `실행`). 릴리즈 노트에 게시된 SHA-256 체크섬(`certutil -hashfile LifeOS_Assistant_v2.exe SHA256`)으로 파일 무결성을 대조하거나 [`build_exe.py`](build_exe.py)로 소스에서 직접 빌드해 사용하실 수 있습니다.
 
+> **v2.0.0에서 업데이트할 때:** `.exe`만 바꾸고 `life_os.db`는 옆에 그대로 둡니다. v2.0.1부터 봇과 웹훅 브릿지는 주인에게만 응답합니다. *모바일 봇 / 웹훅 연동 설정*에서 **내 Chat ID**(텔레그램, 봇에게 아무 메시지나 보내면 숫자를 알려 줍니다)와 **내 User ID**(디스코드)를 입력하고, 휴대폰 단축어에는 `Authorization: Bearer <토큰>` 헤더를 넣으세요. 그 전에는 디스코드 봇이 시작하지 않고 이유를 알려 주며, 브릿지는 `401`로 답합니다. 또 첫 엑셀 동기화 때, v2.0.0이 로그 시트에 수식으로 저장한 체크인 문구를 일반 텍스트로 바꿉니다. 바꾸기 전의 통합 문서는 수식이 든 그대로 같은 폴더에 `<통합 문서 이름>.before-formula-fix.xlsx`로 남으며, 필요 없으면 지워도 됩니다. 자세한 내용: [`BOT_INTEGRATION_GUIDE.ko.md`](BOT_INTEGRATION_GUIDE.ko.md).
+
 ### 방법 B: 소스 코드 실행 (Windows / macOS / Linux)
 ```bash
 git clone <repository-url>

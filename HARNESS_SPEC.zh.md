@@ -103,7 +103,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
 
 1. **Step 1: Propose（架构提案）** — 本规格书明确数据结构、UI 状态机与系统契约。
 2. **Step 2: Probe（独立沙盒探针）** — 通过 [`probe_harness.py`](probe_harness.py) 与隔离沙盒分别验证跨天查询、注册表安全启停、Excel 公式保留与 Tkinter 布局渲染。
-3. **Step 3: Compose（成品集成与全量测试）** — 在 [`main_app.py`](main_app.py) 完成组装，由 [`build_exe.py`](build_exe.py) 输出 `LifeOS_Assistant_v2.exe`，并通过 [`test_regression_suite.py`](test_regression_suite.py)（25 项）与 [`test_e2e_scenarios.py`](test_e2e_scenarios.py)（7 步）持续回归保障。
+3. **Step 3: Compose（成品集成与全量测试）** — 在 [`main_app.py`](main_app.py) 完成组装，由 [`build_exe.py`](build_exe.py) 输出 `LifeOS_Assistant_v2.exe`，并通过 [`test_regression_suite.py`](test_regression_suite.py)（31 项）与 [`test_e2e_scenarios.py`](test_e2e_scenarios.py)（7 步）持续回归保障。
 
 ---
 

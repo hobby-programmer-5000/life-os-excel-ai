@@ -116,10 +116,10 @@ Connects directly via pure Python stdlib RFC 6455 TLS WebSocket (**Gateway v10**
 Use one-tap home-screen check-in buttons on **Android**, an **auxiliary Wi-Fi iPhone (no SIM needed)**, or local automation tools.
 
 1. In Life OS bot settings, enable **Local Webhook Bridge** (**Port `8080`**) and save. The default **Host `127.0.0.1`** accepts this PC only. To let a phone on your home Wi-Fi connect, change Host to **`0.0.0.0`**: this opens the port to every device on that network, so use it only on a network you trust.
-   * **Token (required):** copy the **`Token:`** shown in the same card. Every request except `/health` must send the header `Authorization: Bearer <Token>`; without it the bridge answers `401`.
+   * **Token (required):** copy the **`Token:`** shown in the same card. Every request except `/` and `/health` must send the header `Authorization: Bearer <Token>`; without it the bridge answers `401`.
    * *(💡 **Windows Firewall:** If Windows sets your home Wi-Fi to **`Public`**, inbound LAN phone requests are blocked. Switch it to **`Private`** in Windows Network Settings or allow TCP port `8080` inbound.)*
 2. Click **`[🧪 Test Webhook]`** inside the app to confirm `http://127.0.0.1:8080/stats` returns `HTTP 200 OK`.
-3. Find your PC's Wi-Fi IPv4 address (`ipconfig` → Wireless LAN adapter Wi-Fi, e.g. `192.168.x.x` — ignore WSL/VirtualBox virtual adapters). Verify `http://<YOUR_PC_LAN_IP>:8080/health` opens in your phone browser first. *(`/health` is the only address that works without the token.)*
+3. Find your PC's Wi-Fi IPv4 address (`ipconfig` → Wireless LAN adapter Wi-Fi, e.g. `192.168.x.x` — ignore WSL/VirtualBox virtual adapters). Verify `http://<YOUR_PC_LAN_IP>:8080/health` opens in your phone browser first. *(`/` and `/health` are the only addresses that work without the token.)*
 4. **Android Setup (Recommended free app on Google Play: `HTTP Request Shortcuts` by Roland Meyer):**
    - Tap `+` → **Regular Shortcut** → Method: **`POST`**
    - URL: **`http://<YOUR_PC_LAN_IP>:8080/checkin`**  
@@ -140,7 +140,7 @@ Use one-tap home-screen check-in buttons on **Android**, an **auxiliary Wi-Fi iP
 | `POST` | `/nudge` | Generate a time-appropriate smart nudge |
 | `POST` | `/review` | Generate weekly report and sync Excel `Weekly Review` |
 
-All endpoints except `/health` require the token header. Request bodies larger than 64 KB are rejected with `413`.
+All endpoints except `/` and `/health` require the token header (those two return the same status text). Request bodies larger than 64 KB are rejected with `413`, and a body that is not a JSON object with `400`. The bridge sends no CORS headers, and answers the browser's `OPTIONS` preflight with `501`, so a web page in a browser cannot call it.
 
 ---
 
