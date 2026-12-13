@@ -34,7 +34,7 @@
 2. 원하는 항목을 켜고 **`[저장 및 즉시 연결 적용]`** 클릭!
    - **텔레그램 AI 비서 봇:** `@BotFather` 토큰만으로 외부망(LTE/5G) 포함 백그라운드 상시 수신
    - **디스코드(Discord) AI 비서 봇:** Discord Developer Portal 봇 토큰만으로 외부 터널 없이 Gateway v10(WSS) 실시간 수신
-   - **로컬 웹훅 브릿지 (`127.0.0.1` / `0.0.0.0:8080`):** Android `HTTP Request Shortcuts` / `MacroDroid`, Wi-Fi 연결된 보조 iPhone 단축어 등 로컬 HTTP 자동화 연동
+   - **로컬 웹훅 브릿지 (`127.0.0.1:8080`, 토큰 필요):** Android `HTTP Request Shortcuts` / `MacroDroid`, Wi-Fi 연결된 보조 iPhone 단축어 등 로컬 HTTP 자동화 연동
 
 ---
 
@@ -49,7 +49,7 @@
 > - **안전한 팁:** 텔레그램 `Saved Messages(저장한 메시지)`에 `@BotFather`를 입력한 뒤 파란 링크를 클릭하면 사칭 없이 바로 열립니다.
 
 1. **토큰 발급:** 공식 `@BotFather` → `[START]` → `/newbot` → 봇 이름·`~bot` 영문 아이디 입력 → **HTTP API Token** 복사
-2. **앱 연결:** 위젯 설정창 **`Bot Token:`** 입력 → **`[연결 확인]`** → **`📱 텔레그램 AI 비서 봇 자동 수신`** 체크 → **`[저장 및 즉시 연결 적용]`** → `t.me/내봇아이디`에서 `[START]` 클릭
+2. **앱 연결:** 위젯 설정창 **`Bot Token:`** 입력 → **`[연결 확인]`** → **`📱 텔레그램 AI 비서 봇 자동 수신`** 체크 → **`[저장 및 즉시 연결 적용]`** → `t.me/내봇아이디`에서 `[START]` 클릭 → 봇이 답장으로 알려 주는 Chat ID를 **`내 Chat ID:`** 에 입력하고 다시 저장 *(봇은 그 대화에만 응답합니다. ID를 저장하기 전에는 Chat ID만 알려 주고 아무것도 기록하지 않습니다.)*
 3. **명령어:** `/status`, `/nudge`, `/review`, `/어제 <내용>` (또는 `/yesterday`, `/昨日`, `/昨天`), 일반 일과 문장
 
 ---
@@ -92,6 +92,7 @@
    * **`전용 Channel ID (선택):`**
      * **3단계에서 복사한 채널 ID 입력 시:** 해당 전용 방(`#습관-체크인`)에 일반 문장만 입력해도 `@멘션` 없이 즉시 체크인됩니다.
      * **비워 둘 경우:** 봇과의 **1:1 DM 전체** + 서버 채널에서 **`@봇이름` 멘션** 또는 **`!status` / `!nudge` / `!review` / `!어제 <내용>`** 명령에만 반응합니다. *(일반 대화방 도배 방지)*
+   * **`내 User ID (필수):`** 개발자 모드 ON 상태에서 내 이름 우클릭 → **`사용자 ID 복사`** 후 붙여넣기. 봇은 DM과 채널 모두에서 이 계정이 보낸 메시지만 처리하며, 비어 있으면 시작하지 않습니다.
    * **`💬 디스코드(Discord) AI 비서 봇 자동 수신`** 체크박스 **ON**
 3. 맨 아래 **`[저장 및 즉시 연결 적용]`** 클릭 → 맨 위 상태 카드에 **`• 디스코드 봇: 🟢 수신 중`** 이 표시되면 연결 완료!
 
@@ -115,19 +116,22 @@
 ### 🔹 방법 C: Android (`HTTP Request Shortcuts` / `MacroDroid`) · Wi-Fi iPhone 공기계 · 로컬 웹훅
 iPhone 단축어 대신 **안드로이드 메인폰**이나 **집 Wi-Fi에 연결된 보조 iPhone 공기계**, 그리고 **개인 HTTP 자동화**에서도 원터치 체크인을 쓸 수 있습니다.
 
-1. 앱 봇 설정창에서 **Host를 `0.0.0.0`**, **Port를 `8080`**으로 두고 체크 후 저장합니다.
+1. 앱 봇 설정창에서 **로컬 웹훅 브릿지**를 체크하고 **Port `8080`**으로 저장합니다. 기본 **Host `127.0.0.1`**은 이 PC에서만 접속됩니다. 집 Wi-Fi의 폰에서 접속하려면 Host를 **`0.0.0.0`**으로 바꾸세요. 같은 네트워크의 모든 기기에 포트가 열리므로 믿을 수 있는 네트워크에서만 쓰세요.
+   * **토큰 (필수):** 같은 카드에 표시된 **`토큰:`** 을 복사합니다. `/health` 외의 모든 요청은 헤더 `Authorization: Bearer <토큰>` 을 보내야 하며, 없으면 `401`로 거절됩니다.
    * *(💡 **Windows 방화벽 확인:** PC의 Wi-Fi 네트워크 프로필이 `공용(Public)`이면 폰 접속이 차단될 수 있으므로, Windows 네트워크 설정에서 **`개인(Private)`**으로 변경하거나 `8080` TCP 인바운드 방화벽을 허용하세요.)*
 2. 앱 내 **`[🧪 테스트 발송]`** 버튼으로 `http://127.0.0.1:8080/stats`가 `HTTP 200 OK`인지 확인합니다.
-3. PC의 실제 Wi-Fi 내부 IP를 확인합니다 (`ipconfig` → `무선 LAN 어댑터 Wi-Fi`의 IPv4 주소 예: `192.168.x.x` — WSL/VirtualBox 등 가상 어댑터 IP 제외). 먼저 스마트폰 브라우저에서 `http://<PC_내부IP>:8080/stats`가 열리는지 확인하세요.
+3. PC의 실제 Wi-Fi 내부 IP를 확인합니다 (`ipconfig` → `무선 LAN 어댑터 Wi-Fi`의 IPv4 주소 예: `192.168.x.x` — WSL/VirtualBox 등 가상 어댑터 IP 제외). 먼저 스마트폰 브라우저에서 `http://<PC_내부IP>:8080/health`가 열리는지 확인하세요. *(`/health`는 토큰 없이 열리는 유일한 주소입니다.)*
 4. **안드로이드 설정 (추천: Google Play 무료 앱 `HTTP Request Shortcuts` — Roland Meyer):**
    - `+` 새 단축어 → **Regular Shortcut** → Method: **`POST`**
    - URL: **`http://<PC_내부IP>:8080/checkin`**  
      *(⚠️ 앱 기본값이 `https://`로 채워져 있는 경우가 많으니 반드시 **`http://`**로 변경하세요. `https://` 그대로 두면 `unable to parse TLS packet header` 오류가 발생합니다.)*
    - Request Body 유형: `Parameters`가 아닌 **`Custom Text`** 선택, Content-Type: **`application/json`**
+   - Headers: **`Authorization`** 헤더를 추가하고 값에 **`Bearer <토큰>`** 입력 *(1번에서 복사한 토큰)*
    - Body 본문 *(모바일 둥근 따옴표 `“ ”` 대신 영문 직선 `"` 사용 — 형식이 다르면 `400 Bad Request` 발생)*:  
      `{"message": "{습관메시지}", "channel": "Android"}` *(홈 화면 위젯 버튼으로 배치 가능)*
 5. **보조 iPhone 공기계 (집 Wi-Fi 전용):**
    - Apple `단축어` 앱 → **URL 내용 가져오기** (`http://<PC_내부IP>:8080/checkin`, Method: `POST`, JSON 본문 `{"message": "...", "channel": "iPhone Wi-Fi"}`) → 유심 없이 집 Wi-Fi만으로 데스크 체크인 버튼으로 활용 가능
+   - 같은 동작의 **헤더**에 `Authorization` = `Bearer <토큰>` 을 추가합니다.
 
 | 메서드 | 엔드포인트 | 설명 |
 |:---:|:---|:---|
@@ -136,6 +140,8 @@ iPhone 단축어 대신 **안드로이드 메인폰**이나 **집 Wi-Fi에 연�
 | `POST` | `/checkin` | 자연어 일과 보고 (`message`, 선택: `channel`, `date`, `day_offset`) |
 | `POST` | `/nudge` | 현재 시간대 스마트 넛지 질문 요청 |
 | `POST` | `/review` | 주간 회고 리포트 생성 및 엑셀 저장 |
+
+`/health` 외의 모든 엔드포인트는 토큰 헤더가 필요합니다. 64KB를 넘는 요청 본문은 `413`으로 거절됩니다.
 
 ---
 

@@ -181,11 +181,13 @@ class DiscordBotRunner:
     INTENTS_FULL = (1 << 0) | (1 << 9) | (1 << 12) | (1 << 15)  # GUILDS | GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT
     INTENTS_DM_ONLY = (1 << 0) | (1 << 9) | (1 << 12)           # Fallback if privileged Message Content Intent disabled
 
-    def __init__(self, token: str, db_manager=None, assistant_engine=None, allowed_channel_id: str = "", on_checkin=None):
+    def __init__(self, token: str, db_manager=None, assistant_engine=None, allowed_channel_id: str = "", on_checkin=None,
+                 allowed_user_id: str = ""):
         self.token = self.normalize_token(token)
         self.db = db_manager or DatabaseManager()
         self.engine = assistant_engine or AssistantEngine(self.db)
         self.allowed_channel_id = (allowed_channel_id or "").strip()
+        self.allowed_user_id = str(allowed_user_id or "").strip()
         self.on_checkin = on_checkin
 
         self._running = False
@@ -254,6 +256,9 @@ class DiscordBotRunner:
         if author.get("bot"):
             return None
         if self.bot_user_id and str(author.get("id", "")) == self.bot_user_id:
+            return None
+        # Owner allowlist: only the configured Discord user is processed (an empty ID matches nobody)
+        if not self.allowed_user_id or str(author.get("id", "")) != self.allowed_user_id:
             return None
 
         channel_id = str(payload.get("channel_id") or "").strip()
@@ -408,6 +413,8 @@ class DiscordBotRunner:
         lang = self.db.get_language()
         if not self.token:
             return False, tr("dc_token_missing", lang)
+        if not self.allowed_user_id:
+            return False, tr("dc_user_missing", lang)
         if self.is_running:
             return True, tr("dc_already_running", lang, name=self.bot_username or "Discord Bot")
 

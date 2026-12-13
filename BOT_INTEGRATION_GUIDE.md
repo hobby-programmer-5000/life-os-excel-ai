@@ -34,7 +34,7 @@ Without running external servers, port forwarding, or tunnels, configure everyth
 2. Toggle the channels you want and click **`[Save & Connect Live]`**:
    - **Telegram AI Assistant Bot:** Works over external cellular/Wi-Fi using only an official `@BotFather` token (HTTP Long-Polling).
    - **Discord AI Assistant Bot:** Connects directly via Gateway v10 (WSS) + REST using a Discord Developer Portal token — no external tunnel needed.
-   - **Local Webhook Bridge (`127.0.0.1` / `0.0.0.0:8080`):** Connects Android `HTTP Request Shortcuts` / `MacroDroid`, Wi-Fi auxiliary iPhones (`Shortcuts`), and local HTTP scripts.
+   - **Local Webhook Bridge (`127.0.0.1:8080`, token required):** Connects Android `HTTP Request Shortcuts` / `MacroDroid`, Wi-Fi auxiliary iPhones (`Shortcuts`), and local HTTP scripts.
 
 ---
 
@@ -49,7 +49,7 @@ Without running external servers, port forwarding, or tunnels, configure everyth
 > - **Safe Tip:** Type `@BotFather` into your own `Saved Messages` chat and tap the clickable handle — that always opens the real official bot.
 
 1. **Create Bot & Copy Token:** Open official `@BotFather` → **`[START]`** → `/newbot` → enter display name and a username ending in `bot` → copy the **HTTP API Token**.
-2. **Connect in App:** Paste into **`Bot Token:`** in widget settings → click **`[Test Connection]`** → check **`📱 Enable Telegram AI Assistant Bot`** → click **`[Save & Connect Live]`** → open `t.me/<your_bot_username>` and tap **`[START]`**.
+2. **Connect in App:** Paste into **`Bot Token:`** in widget settings → click **`[Test Connection]`** → check **`📱 Enable Telegram AI Assistant Bot`** → click **`[Save & Connect Live]`** → open `t.me/<your_bot_username>` and tap **`[START]`** → the bot replies with your chat ID → enter it in **`My Chat ID:`** and save again. *(The bot only answers that chat. Until the ID is saved it replies with the chat ID only and records nothing.)*
 3. **Commands:** `/status`, `/nudge`, `/review`, `/yesterday <text>` (or `/어제`, `/昨日`, `/昨天`), or any plain daily sentence.
 
 ---
@@ -92,6 +92,7 @@ Connects directly via pure Python stdlib RFC 6455 TLS WebSocket (**Gateway v10**
    * **`Dedicated Channel ID (Optional):`**
      * **When filled:** Any natural sentence posted inside that channel logs immediately without needing `@mention`.
      * **When left empty:** The bot replies to all **1:1 DMs**, plus server messages that **`@mention` the bot** or start with **`!status` / `!nudge` / `!review` / `!yesterday <text>`** *(keeps general chat channels noise-free)*.
+   * **`My User ID (Req):`** With Developer Mode ON, right-click your own name → **`Copy User ID`** and paste it. The bot only processes messages sent by this account (DMs and channels alike) and does not start while this field is empty.
    * Check **`💬 Enable Discord AI Assistant Bot`**.
 3. Click **`[Save & Connect Live]`** → confirm the top status box shows **`Discord Bot: 🟢 Listening`**.
 
@@ -114,19 +115,22 @@ Connects directly via pure Python stdlib RFC 6455 TLS WebSocket (**Gateway v10**
 ### 🔹 Method C: Android (`HTTP Request Shortcuts` / `MacroDroid`) · Wi-Fi Auxiliary iPhone · Local Webhook
 Use one-tap home-screen check-in buttons on **Android**, an **auxiliary Wi-Fi iPhone (no SIM needed)**, or local automation tools.
 
-1. In Life OS bot settings, enable **Local Webhook Bridge** with **Host `0.0.0.0`** and **Port `8080`**, then save.
+1. In Life OS bot settings, enable **Local Webhook Bridge** (**Port `8080`**) and save. The default **Host `127.0.0.1`** accepts this PC only. To let a phone on your home Wi-Fi connect, change Host to **`0.0.0.0`**: this opens the port to every device on that network, so use it only on a network you trust.
+   * **Token (required):** copy the **`Token:`** shown in the same card. Every request except `/health` must send the header `Authorization: Bearer <Token>`; without it the bridge answers `401`.
    * *(💡 **Windows Firewall:** If Windows sets your home Wi-Fi to **`Public`**, inbound LAN phone requests are blocked. Switch it to **`Private`** in Windows Network Settings or allow TCP port `8080` inbound.)*
 2. Click **`[🧪 Test Webhook]`** inside the app to confirm `http://127.0.0.1:8080/stats` returns `HTTP 200 OK`.
-3. Find your PC's Wi-Fi IPv4 address (`ipconfig` → Wireless LAN adapter Wi-Fi, e.g. `192.168.x.x` — ignore WSL/VirtualBox virtual adapters). Verify `http://<YOUR_PC_LAN_IP>:8080/stats` opens in your phone browser first.
+3. Find your PC's Wi-Fi IPv4 address (`ipconfig` → Wireless LAN adapter Wi-Fi, e.g. `192.168.x.x` — ignore WSL/VirtualBox virtual adapters). Verify `http://<YOUR_PC_LAN_IP>:8080/health` opens in your phone browser first. *(`/health` is the only address that works without the token.)*
 4. **Android Setup (Recommended free app on Google Play: `HTTP Request Shortcuts` by Roland Meyer):**
    - Tap `+` → **Regular Shortcut** → Method: **`POST`**
    - URL: **`http://<YOUR_PC_LAN_IP>:8080/checkin`**  
      *(⚠️ Many apps pre-fill `https://`. You **must** change it to **`http://`**; otherwise `https://` triggers `unable to parse TLS packet header`.)*
    - Request Body Type: choose **`Custom Text`** *(NOT `Parameters`)*, Content-Type: **`application/json`**
+   - Headers: add **`Authorization`** with the value **`Bearer <Token>`** *(the token from step 1)*
    - Body *(use straight ASCII quotes `"`, never curved quotes `“ ”`, which cause `400 Bad Request`)*:  
      `{"message": "{habit message}", "channel": "Android"}` *(pin to your Android home screen!)*
 5. **Auxiliary Wi-Fi iPhone (Desk Button Over Home Wi-Fi):**
    - Apple `Shortcuts` app → **Get Contents of URL** (`http://<YOUR_PC_LAN_IP>:8080/checkin`, Method: `POST`, JSON body `{"message": "...", "channel": "iPhone Wi-Fi"}`).
+   - In the same action, open **Headers** and add `Authorization` = `Bearer <Token>`.
 
 | Method | Endpoint | Description |
 |:---:|:---|:---|
@@ -135,6 +139,8 @@ Use one-tap home-screen check-in buttons on **Android**, an **auxiliary Wi-Fi iP
 | `POST` | `/checkin` | Submit natural-language log (`message`, optional `channel`, `date`, `day_offset`) |
 | `POST` | `/nudge` | Generate a time-appropriate smart nudge |
 | `POST` | `/review` | Generate weekly report and sync Excel `Weekly Review` |
+
+All endpoints except `/health` require the token header. Request bodies larger than 64 KB are rejected with `413`.
 
 ---
 

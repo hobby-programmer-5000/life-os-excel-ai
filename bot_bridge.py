@@ -9,7 +9,9 @@ HTTP 요청 한 번으로 SQLite 타임라인 + 플로팅 위젯 + 엑셀을 실
 """
 
 import sys
+import hmac
 import json
+import secrets
 import datetime
 import threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -51,28 +53,53 @@ def _resolve_target_date(payload: dict) -> str:
     return datetime.date.today().isoformat()
 
 
-def _make_handler_class(db: DatabaseManager, engine: AssistantEngine, on_checkin=None):
+MAX_BODY_BYTES = 64 * 1024
+
+
+def ensure_webhook_token(db) -> str:
+    """Return the bridge token, creating and saving it on first use.
+    Every endpoint except / and /health requires the header 'Authorization: Bearer <token>'."""
+    token = (db.get_setting("webhook_token", "") or "").strip()
+    if not token:
+        token = secrets.token_urlsafe(24)
+        db.set_setting("webhook_token", token)
+    return token
+
+
+def _make_handler_class(db: DatabaseManager, engine: AssistantEngine, on_checkin=None, token: str = ""):
     class BotWebhookHandler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
             # Quiet standard HTTP access logging inside headless GUI exe
             if getattr(sys, "stdout", None) and not getattr(sys, "frozen", False):
                 super().log_message(format, *args)
 
-        def _send_json(self, status_code: int, data: dict):
+        def _send_json(self, status_code: int, data: dict, extra_headers: dict = None):
+            # No CORS headers on purpose: web pages must not be able to call this bridge from a browser.
             body = json.dumps(data, ensure_ascii=False).encode("utf-8")
             self.send_response(status_code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Access-Control-Allow-Origin", "*")
-            self.send_header("Access-Control-Allow-Methods", "POST, GET, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+            for name, value in (extra_headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
 
-        def do_OPTIONS(self):
-            self._send_json(200, {"status": "ok"})
+        def _authorized(self) -> bool:
+            """Check the bearer token; answer 401 and return False when it is missing or wrong."""
+            scheme, _, sent = self.headers.get("Authorization", "").partition(" ")
+            if token and scheme.lower() == "bearer" and hmac.compare_digest(sent.strip().encode("utf-8"), token.encode("utf-8")):
+                return True
+            self.close_connection = True
+            self._send_json(
+                401,
+                {"status": "error", "error": tr("bridge_unauthorized", db.get_language())},
+                {"WWW-Authenticate": "Bearer"},
+            )
+            return False
 
         def do_GET(self):
             path = urlparse(self.path).path
+            if path not in ("/", "/health") and not self._authorized():
+                return
             lang = db.get_language()
             habits = engine.habits
 
@@ -113,15 +140,29 @@ def _make_handler_class(db: DatabaseManager, engine: AssistantEngine, on_checkin
                     "habits": habits,
                 })
             elif path == "/review":
-                rev = engine.generate_weekly_summary()
+                # GET only reads: the report is returned but not written into Excel (POST /review writes it).
+                rev = engine.generate_weekly_summary(write_excel=False)
                 self._send_json(200, {"status": "success", **rev})
             else:
                 self._send_json(404, {"status": "error", "message": "Unknown endpoint"})
 
         def do_POST(self):
             path = urlparse(self.path).path
+            if not self._authorized():
+                return
             lang = db.get_language()
-            content_length = int(self.headers.get("Content-Length", 0))
+            try:
+                content_length = int(self.headers.get("Content-Length", 0))
+            except ValueError:
+                content_length = -1
+            if content_length < 0:
+                self.close_connection = True
+                self._send_json(400, {"status": "error", "error": tr("bridge_invalid_json", lang)})
+                return
+            if content_length > MAX_BODY_BYTES:
+                self.close_connection = True
+                self._send_json(413, {"status": "error", "error": tr("bridge_too_large", lang)})
+                return
             raw_body = self.rfile.read(content_length) if content_length > 0 else b""
 
             try:
@@ -189,6 +230,7 @@ class BotBridgeServer:
         self.host = host
         self.port = int(port)
         self.on_checkin = on_checkin
+        self.token = ""
         self._server = None
         self._thread = None
         self.last_error = ""
@@ -202,7 +244,8 @@ class BotBridgeServer:
         if self.is_running:
             return True, tr("bridge_already_running", lang, host=self.host, port=self.port)
         try:
-            handler_cls = _make_handler_class(self.db, self.engine, self.on_checkin)
+            self.token = ensure_webhook_token(self.db)
+            handler_cls = _make_handler_class(self.db, self.engine, self.on_checkin, self.token)
             self._server = ReusableThreadingHTTPServer((self.host, self.port), handler_cls)
             self.port = self._server.server_address[1]
             self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
@@ -227,7 +270,7 @@ class BotBridgeServer:
         self._thread = None
 
 
-def run_bridge(port=8080, host="0.0.0.0"):
+def run_bridge(port=8080, host="127.0.0.1"):
     bridge = BotBridgeServer(host=host, port=port)
     ok, msg = bridge.start()
     if not ok:
@@ -235,8 +278,9 @@ def run_bridge(port=8080, host="0.0.0.0"):
         return
     print("=" * 65)
     print(f"🤖 [Life OS AI 비서] 통합 웹훅 브릿지 가동 중 ({host}:{port})")
-    print(f"👉 상태 확인: http://localhost:{port}/stats")
+    print(f"👉 상태 확인: http://localhost:{port}/health")
     print(f"👉 체크인 POST: http://localhost:{port}/checkin")
+    print(f"🔑 /health 외 모든 요청에 필요한 헤더: Authorization: Bearer {bridge.token}")
     print("   (SQLite DB ↔ 데스크톱 위젯 ↔ 엑셀 실시간 통합 동기화 활성)")
     print("=" * 65)
     try:
@@ -249,7 +293,7 @@ def run_bridge(port=8080, host="0.0.0.0"):
 
 if __name__ == "__main__":
     port_num = 8080
-    host_addr = "0.0.0.0"
+    host_addr = "127.0.0.1"  # this PC only; pass 0.0.0.0 as the 2nd argument to accept phones on the LAN
     if len(sys.argv) > 1 and sys.argv[1].isdigit():
         port_num = int(sys.argv[1])
     if len(sys.argv) > 2:

@@ -34,7 +34,7 @@
 2. 勾选需要启用的服务，点击 **`[保存并立即应用连接]`**：
    - **Telegram AI 助手 Bot：** 只需一个 `@BotFather` Token，即可在外网（4G/5G）全天候后台接收（HTTP Long-Polling）
    - **Discord AI 助手 Bot：** 无需任何穿透工具，使用纯 Python Gateway v10 (WSS) + REST 直连 Discord
-   - **本地 Webhook 桥接 (`127.0.0.1` / `0.0.0.0:8080`)：** 支持 Android `HTTP Request Shortcuts` / `MacroDroid` 以及连接家庭 Wi-Fi 的备用 iPhone 快捷指令触发
+   - **本地 Webhook 桥接 (`127.0.0.1:8080`，需要令牌)：** 支持 Android `HTTP Request Shortcuts` / `MacroDroid` 以及连接家庭 Wi-Fi 的备用 iPhone 快捷指令触发
 
 ---
 
@@ -49,7 +49,7 @@
 > - **防骗技巧：** 在 Telegram 自己的 `Saved Messages（收藏夹）` 中输入并发送 `@BotFather`，直接点击蓝色文字即可百分之百进入真身对话。
 
 1. **获取 Token：** 打开官方 `@BotFather` → `[START]` → `/newbot` → 输入机器人名称及以 `bot` 结尾的英文用户名 → 复制 **HTTP API Token**
-2. **接入应用：** 在悬浮窗设置填入 **`Bot Token:`** → 点击 **`[测试连接]`** → 勾选 **`📱 启用 Telegram AI 助手 Bot`** → 点击 **`[保存并立即应用连接]`** → 进入 `t.me/你的机器人ID` 点击 `[START]`
+2. **接入应用：** 在悬浮窗设置填入 **`Bot Token:`** → 点击 **`[测试连接]`** → 勾选 **`📱 启用 Telegram AI 助手 Bot`** → 点击 **`[保存并立即应用连接]`** → 进入 `t.me/你的机器人ID` 点击 `[START]` → 将 Bot 回复的 Chat ID 填入 **`我的 Chat ID:`** 并再次保存 *(Bot 只回应该聊天。保存 ID 之前只会告知 Chat ID，不会记录任何内容。)*
 3. **常用指令：** `/status`、`/nudge`、`/review`、`/昨天 <内容>`（亦支持 `/yesterday`、`/어제`、`/昨日`），或直接发送自然语言
 
 ---
@@ -92,6 +92,7 @@
    * **`专用 Channel ID (可选):`**
      * **填入频道 ID 时：** 在该专用频道直接发普通日常句子即可打卡，无需 `@提及`。
      * **留空时：** 支持与机器人的 **全部 1对1 私信（DM）**，以及服务器频道中 **`@机器人`** 或 **`!status` / `!nudge` / `!review` / `!昨天 <内容>`** 指令触发。
+   * **`我的 User ID (必填):`** 开启开发者模式后右键自己的名字 → **`复制用户 ID`** 并粘贴。无论私信还是频道，Bot 只处理该账号发送的消息；留空时不会启动。
    * 勾选 **`💬 启用 Discord AI 助手 Bot`**
 3. 点击最下方 **`[保存并立即应用连接]`** → 顶部状态栏显示 **`🟢 监听中`** 即大功告成！
 
@@ -114,19 +115,22 @@
 ### 🔹 方式 C：Android (`HTTP Request Shortcuts` / `MacroDroid`) · Wi-Fi 备用 iPhone · 本地 Webhook
 可使用 **Android 主力机**、**仅连家庭 Wi-Fi 的备用 iPhone（无需插卡）** 或本地 HTTP 脚本实现桌面一键打卡。
 
-1. 在应用 Bot 设置开启 **本地 Webhook 桥接**，将 **Host 设为 `0.0.0.0`**、**Port 设为 `8080`** 并保存。
+1. 在应用 Bot 设置开启 **本地 Webhook 桥接**，**Port 设为 `8080`** 并保存。默认 **Host `127.0.0.1`** 仅本机可访问。如需让家庭 Wi-Fi 中的手机连接，请将 Host 改为 **`0.0.0.0`**：端口会对同一网络的所有设备开放，请只在可信网络中使用。
+   * **令牌 (必填)：** 复制同一卡片中显示的 **`令牌:`**。除 `/health` 外的所有请求都必须带请求头 `Authorization: Bearer <令牌>`，否则返回 `401`。
    * *(💡 **Windows 防火墙提示：** 若电脑连接的家庭 Wi-Fi 在 Windows 中被设为 **`公用 (Public)`**，手机访问可能会被拦截；请在 Windows 网络设置中切换为 **`专用 (Private)`**，或放行 TCP `8080` 入站端口。)*
 2. 点击设置页内的 **`[🧪 测试 Webhook]`**，确认 `http://127.0.0.1:8080/stats` 返回 `HTTP 200 OK`。
-3. 查看电脑真实无线局域网 IP（执行 `ipconfig` → `无线局域网适配器 WLAN` 的 IPv4 地址，如 `192.168.x.x`，切勿误用 WSL/VirtualBox 虚拟网卡地址），先在手机浏览器打开 `http://<电脑局域网IP>:8080/stats` 确认能访问 JSON。
+3. 查看电脑真实无线局域网 IP（执行 `ipconfig` → `无线局域网适配器 WLAN` 的 IPv4 地址，如 `192.168.x.x`，切勿误用 WSL/VirtualBox 虚拟网卡地址），先在手机浏览器打开 `http://<电脑局域网IP>:8080/health` 确认能访问 JSON。 *(`/health` 是唯一无需令牌即可访问的地址。)*
 4. **Android 配置建议（推荐 Google Play 免费开源应用 `HTTP Request Shortcuts` — Roland Meyer）：**
    - 点击 `+` 新建 → **Regular Shortcut** → Method 选 **`POST`**
    - URL 填写 **`http://<电脑局域网IP>:8080/checkin`**  
      *(⚠️ 很多应用会默认预填 `https://`，请务必改为 **`http://`**！否则使用 `https://` 会报错 `unable to parse TLS packet header`。)*
    - Request Body Type：选择 **`Custom Text`**（不要选 `Parameters`），Content-Type 填 **`application/json`**
+   - Headers：添加 **`Authorization`** 请求头，值填 **`Bearer <令牌>`** *(第 1 步复制的令牌)*
    - Body 内容 *(务必使用英文直引号 `"`，手机中文弯引号 `“ ”` 会导致 `400 Bad Request`)*：  
      `{"message": "{习惯内容}", "channel": "Android"}` *(可添加至手机桌面快捷小组件)*
 5. **备用 Wi-Fi iPhone（桌面快捷按钮）：**
    - 苹果 **`快捷指令`** → **获取 URL 内容**（URL 填 `http://<电脑局域网IP>:8080/checkin`，方法 `POST`，请求体 JSON `{"message": "...", "channel": "iPhone Wi-Fi"}`）。
+   - 在同一操作的 **头部** 中添加 `Authorization` = `Bearer <令牌>`。
 
 | 请求方式 | 接口路径 | 功能说明 |
 |:---:|:---|:---|
@@ -135,6 +139,8 @@
 | `POST` | `/checkin` | 提交自然语言打卡（`message`，可选 `channel`、`date`、`day_offset`） |
 | `POST` | `/nudge` | 请求符合当前时间段的智能推送问候 |
 | `POST` | `/review` | 生成周报总结并写入 Excel 周复盘表 |
+
+除 `/health` 外的所有接口都需要令牌请求头。超过 64KB 的请求体会以 `413` 拒绝。
 
 ---
 

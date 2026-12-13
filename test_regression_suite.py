@@ -360,25 +360,27 @@ class TestBotConnectionsRegression(unittest.TestCase):
         ok, _ = bridge.start()
         self.assertTrue(ok)
         base = f"http://127.0.0.1:{bridge.port}"
+        auth = {"Authorization": f"Bearer {bridge.token}"}
         try:
             self.assertEqual(requests.get(f"{base}/", timeout=5).status_code, 200)
-            self.assertEqual(requests.get(f"{base}/stats", timeout=5).status_code, 200)
-            self.assertEqual(requests.get(f"{base}/habits", timeout=5).json()["count"], 35)
-            self.assertEqual(requests.get(f"{base}/unknown", timeout=5).status_code, 404)
-            self.assertEqual(requests.options(f"{base}/checkin", timeout=5).status_code, 200)
+            self.assertEqual(requests.get(f"{base}/stats", headers=auth, timeout=5).status_code, 200)
+            self.assertEqual(requests.get(f"{base}/habits", headers=auth, timeout=5).json()["count"], 35)
+            self.assertEqual(requests.get(f"{base}/unknown", headers=auth, timeout=5).status_code, 404)
+            self.assertEqual(requests.options(f"{base}/checkin", timeout=5).status_code, 501)
 
             # Malformed JSON -> 400
-            r_bad = requests.post(f"{base}/checkin", data="{not-json", headers={"Content-Type": "application/json"}, timeout=5)
+            r_bad = requests.post(f"{base}/checkin", data="{not-json", headers={"Content-Type": "application/json", **auth}, timeout=5)
             self.assertEqual(r_bad.status_code, 400)
 
             # Empty message -> 400
-            self.assertEqual(requests.post(f"{base}/checkin", json={"message": ""}, timeout=5).status_code, 400)
+            self.assertEqual(requests.post(f"{base}/checkin", json={"message": ""}, headers=auth, timeout=5).status_code, 400)
 
             # Valid check-in with day_offset=-1
             y_str = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
             r_ok = requests.post(
                 f"{base}/checkin",
                 json={"message": "어제 90분 딥워크 완료", "channel": "Discord Regression", "day_offset": -1},
+                headers=auth,
                 timeout=5
             )
             self.assertEqual(r_ok.status_code, 200)
@@ -388,8 +390,8 @@ class TestBotConnectionsRegression(unittest.TestCase):
             self.assertEqual(self.db.get_checks_for_date(y_str)[2]["status"], 1)
 
             # Nudge & Review
-            self.assertIn("question", requests.post(f"{base}/nudge", json={}, timeout=5).json()["nudge"])
-            self.assertTrue(requests.post(f"{base}/review", json={}, timeout=5).json()["excel_synced"])
+            self.assertIn("question", requests.post(f"{base}/nudge", json={}, headers=auth, timeout=5).json()["nudge"])
+            self.assertTrue(requests.post(f"{base}/review", json={}, headers=auth, timeout=5).json()["excel_synced"])
         finally:
             bridge.stop()
 
@@ -440,7 +442,7 @@ class TestBotConnectionsRegression(unittest.TestCase):
             self.assertIn("LifeOSDiscordBot", info_dc)
 
         events = []
-        dc = DiscordBotRunner("Bot test.tok", self.db, self.engine, on_checkin=lambda r: events.append(r))
+        dc = DiscordBotRunner("Bot test.tok", self.db, self.engine, on_checkin=lambda r: events.append(r), allowed_user_id="42")
         dc.bot_user_id = "999000"
 
         # Ignore own/bot messages
@@ -559,7 +561,7 @@ class TestBotConnectionsRegression(unittest.TestCase):
         t_srv.start()
 
         sent_replies = []
-        dc_ws = DiscordBotRunner("dc-tok", self.db, self.engine)
+        dc_ws = DiscordBotRunner("dc-tok", self.db, self.engine, allowed_user_id="42")
         dc_ws._running = True
         with patch.object(dc_ws, "_get_gateway_url", return_value=f"ws://127.0.0.1:{ws_port}/?v=10&encoding=json"), \
              patch.object(dc_ws, "_send_reply", side_effect=lambda cid, txt: sent_replies.append((cid, txt))):
@@ -772,6 +774,8 @@ class TestBuiltExecutableLive(unittest.TestCase):
             db.set_setting("webhook_enabled", "true")
             db.set_setting("webhook_host", "127.0.0.1")
             db.set_setting("webhook_port", str(port))
+            db.set_setting("webhook_token", "regression-token")
+            auth = {"Authorization": "Bearer regression-token"}
             db.set_setting("sound_enabled", "false")
             db.set_setting("toast_enabled", "false")
             db.set_setting("telegram_enabled", "false")
@@ -786,7 +790,7 @@ class TestBuiltExecutableLive(unittest.TestCase):
                     if proc.poll() is not None:
                         self.fail(f"Built exe exited unexpectedly with code {proc.returncode}")
                     try:
-                        r = requests.get(f"http://127.0.0.1:{port}/stats", timeout=1)
+                        r = requests.get(f"http://127.0.0.1:{port}/stats", headers=auth, timeout=1)
                         if r.status_code == 200:
                             stats_ok = True
                             break
@@ -799,6 +803,7 @@ class TestBuiltExecutableLive(unittest.TestCase):
                 r_post = requests.post(
                     f"http://127.0.0.1:{port}/checkin",
                     json={"message": "아침 햇빛 15분 보고 90분 딥워크 완료!", "channel": "EXE Probe"},
+                    headers=auth,
                     timeout=8
                 )
                 self.assertEqual(r_post.status_code, 200)
@@ -1078,9 +1083,10 @@ class TestMultilingualAndLocaleSandbox(unittest.TestCase):
             self.assertTrue(ok)
             try:
                 base = f"http://127.0.0.1:{bridge.port}"
-                st = requests.get(f"{base}/stats", timeout=5).json()
+                auth = {"Authorization": f"Bearer {bridge.token}"}
+                st = requests.get(f"{base}/stats", headers=auth, timeout=5).json()
                 self.assertEqual(st["language"], "ja")
-                hb = requests.get(f"{base}/habits", timeout=5).json()
+                hb = requests.get(f"{base}/habits", headers=auth, timeout=5).json()
                 self.assertEqual(hb["language"], "ja")
                 self.assertEqual(hb["count"], 35)
             finally:
@@ -1182,6 +1188,8 @@ class TestMultilingualAndLocaleSandbox(unittest.TestCase):
                 db.set_setting("webhook_enabled", "true")
                 db.set_setting("webhook_host", "127.0.0.1")
                 db.set_setting("webhook_port", str(port))
+                db.set_setting("webhook_token", "regression-token")
+                auth = {"Authorization": "Bearer regression-token"}
                 db.set_setting("sound_enabled", "false")
                 db.set_setting("toast_enabled", "false")
                 db.set_setting("telegram_enabled", "false")
@@ -1198,7 +1206,7 @@ class TestMultilingualAndLocaleSandbox(unittest.TestCase):
                         if proc.poll() is not None:
                             self.fail(f"EXE exited early ({env_lang}) code={proc.returncode}")
                         try:
-                            r = requests.get(f"http://127.0.0.1:{port}/stats", timeout=1)
+                            r = requests.get(f"http://127.0.0.1:{port}/stats", headers=auth, timeout=1)
                             if r.status_code == 200:
                                 ready = True
                                 self.assertEqual(r.json().get("language"), exp_lang)
@@ -1211,6 +1219,7 @@ class TestMultilingualAndLocaleSandbox(unittest.TestCase):
                     r_post = requests.post(
                         f"http://127.0.0.1:{port}/checkin",
                         json={"message": checkin_msg, "channel": f"Sandbox-{exp_lang}"},
+                        headers=auth,
                         timeout=8,
                     )
                     self.assertEqual(r_post.status_code, 200)

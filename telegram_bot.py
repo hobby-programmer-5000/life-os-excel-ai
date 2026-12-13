@@ -16,6 +16,7 @@
 """
 
 import os
+import re
 import sys
 import time
 import datetime
@@ -32,6 +33,12 @@ if sys.platform.startswith("win"):
         sys.stderr.reconfigure(encoding='utf-8')
     except Exception:
         pass
+
+
+def _redact_token(text, token: str = "") -> str:
+    """Error text from requests carries the request URL, and that URL contains the bot token: hide it."""
+    text = re.sub(r"/bot[^/\s'\"]+", "/bot***", str(text))
+    return text.replace(token, "***") if token else text
 
 
 class TelegramBotRunner:
@@ -68,7 +75,7 @@ class TelegramBotRunner:
                 return True, tr("tg_verify_ok", active_lang, uname=uname)
             return False, tr("tg_verify_fail", active_lang, detail=data.get("description", res.status_code))
         except Exception as e:
-            return False, tr("tg_verify_err", active_lang, err=e)
+            return False, tr("tg_verify_err", active_lang, err=_redact_token(e, t))
 
     def _call(self, method: str, params: dict = None, timeout: int = 30):
         url = self.API_BASE.format(token=self.token, method=method)
@@ -95,6 +102,14 @@ class TelegramBotRunner:
             prefer_bang=False,
         )
 
+    def handle_update_message(self, chat_id, text: str) -> str:
+        """Owner check for one incoming message: only the chat saved as telegram_chat_id is processed.
+        While no chat ID is saved, the sender is only told their own chat ID. Other chats get no reply."""
+        allowed = str(self.db.get_setting("telegram_chat_id", "") or os.getenv("TELEGRAM_CHAT_ID", "")).strip()
+        if str(chat_id) != allowed:
+            return "" if allowed else tr("tg_chat_id_hint", self.db.get_language(), chat_id=chat_id)
+        return self.handle_text_message(text)
+
     def _poll_loop(self):
         ok, info = self.verify_token(self.token, lang=self.db.get_language())
         if not ok:
@@ -118,14 +133,14 @@ class TelegramBotRunner:
                         chat_id = (message.get("chat") or {}).get("id")
                         text = message.get("text")
                         if chat_id and text:
-                            reply = self.handle_text_message(text)
+                            reply = self.handle_update_message(chat_id, text)
                             if reply:
                                 self._send_reply(chat_id, reply)
                 else:
                     self.last_error = str(data.get("description", "getUpdates error"))
                     time.sleep(3)
             except Exception as e:
-                self.last_error = str(e)
+                self.last_error = _redact_token(e, self.token)
                 time.sleep(3)
 
     def start(self) -> tuple:

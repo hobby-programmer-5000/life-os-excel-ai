@@ -224,7 +224,7 @@ class AssistantEngine:
             "excel_status": excel_msg,
         }
 
-    def generate_weekly_summary(self):
+    def generate_weekly_summary(self, write_excel: bool = True):
         lang = self.get_language()
         persona = self.get_current_persona()
         stats = self.db.get_weekly_stats()
@@ -239,7 +239,7 @@ class AssistantEngine:
             today=stats["today_date"],
             today_done=stats["today_completed"],
         )
-        ok, msg = self.db.write_weekly_review_to_excel(report_msg)
+        ok, msg = self.db.write_weekly_review_to_excel(report_msg) if write_excel else (False, "read-only")
         return {
             "stats": stats,
             "report": report_msg,

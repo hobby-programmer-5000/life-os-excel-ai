@@ -1711,6 +1711,14 @@ class FloatingAssistantWidget:
         btn_tg_test.pack(side=tk.RIGHT)
         self._bind_hover(btn_tg_test, self.c_surface_alt, self.c_border)
 
+        # Owner allowlist: the bot only processes messages from this chat
+        tg_row2 = tk.Frame(tg_card, bg=self.c_card)
+        tg_row2.pack(fill=tk.X, padx=10, pady=3)
+        tk.Label(tg_row2, text=self._t("bot_tg_chat_lbl"), font=(f_fam, 8), bg=self.c_card, fg=self.c_sub).pack(side=tk.LEFT)
+        entry_tg_chat = self._make_dark_entry(tg_row2, font_size=8)
+        entry_tg_chat.insert(0, self.db.get_setting("telegram_chat_id", "") or os.getenv("TELEGRAM_CHAT_ID", ""))
+        entry_tg_chat.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6, ipady=2)
+
         # 2. Discord Bot Settings (Built-in Gateway v10)
         dc_card = tk.Frame(body, bg=self.c_card, highlightbackground=self.c_border, highlightthickness=1)
         dc_card.pack(fill=tk.X, pady=(0, 8), ipady=4)
@@ -1792,6 +1800,14 @@ class FloatingAssistantWidget:
         entry_dc_chan.insert(0, self.db.get_setting("discord_channel_id", "") or os.getenv("DISCORD_CHANNEL_ID", ""))
         entry_dc_chan.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6, ipady=2)
 
+        # Owner allowlist: the bot only processes messages from this Discord user (required to start)
+        dc_row3 = tk.Frame(dc_card, bg=self.c_card)
+        dc_row3.pack(fill=tk.X, padx=10, pady=3)
+        tk.Label(dc_row3, text=self._t("bot_dc_user_lbl"), font=(f_fam, 8), bg=self.c_card, fg=self.c_sub).pack(side=tk.LEFT)
+        entry_dc_user = self._make_dark_entry(dc_row3, font_size=8)
+        entry_dc_user.insert(0, self.db.get_setting("discord_user_id", "") or os.getenv("DISCORD_USER_ID", ""))
+        entry_dc_user.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=6, ipady=2)
+
         # 3. Webhook Bridge Settings (Android HTTP Shortcuts · Wi-Fi iPhone)
         wh_card = tk.Frame(body, bg=self.c_card, highlightbackground=self.c_border, highlightthickness=1)
         wh_card.pack(fill=tk.X, pady=(0, 8), ipady=4)
@@ -1816,6 +1832,32 @@ class FloatingAssistantWidget:
         entry_port.insert(0, self.db.get_setting("webhook_port", "8080"))
         entry_port.pack(side=tk.LEFT, padx=4, ipady=2)
 
+        # Bridge token: created once, shown here so the owner can copy it into the phone shortcut's header
+        from bot_bridge import ensure_webhook_token
+        wh_token = ensure_webhook_token(self.db)
+        wh_row2 = tk.Frame(wh_card, bg=self.c_card)
+        wh_row2.pack(fill=tk.X, padx=12, pady=3)
+        tk.Label(wh_row2, text=self._t("bot_wh_token_lbl"), font=(f_fam, 8), bg=self.c_card, fg=self.c_sub).pack(side=tk.LEFT)
+        entry_wh_token = self._make_dark_entry(wh_row2, font_size=8)
+        entry_wh_token.insert(0, wh_token)
+        entry_wh_token.configure(state="readonly", readonlybackground=self.c_surface_alt)
+        entry_wh_token.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(4, 6), ipady=2)
+
+        def copy_wh_token():
+            win.clipboard_clear()
+            win.clipboard_append(wh_token)
+
+        btn_wh_copy = tk.Button(
+            wh_row2, text=self._t("bot_wh_btn_copy"), font=(f_fam, 7, "bold"),
+            bg=self.c_surface_alt, fg=self.c_text,
+            activebackground=self.c_border, activeforeground=self.c_text,
+            relief=tk.FLAT, bd=0, highlightbackground=self.c_border, highlightthickness=1,
+            padx=8, pady=3, cursor="hand2",
+            command=copy_wh_token,
+        )
+        btn_wh_copy.pack(side=tk.RIGHT)
+        self._bind_hover(btn_wh_copy, self.c_surface_alt, self.c_border)
+
         def test_webhook_live():
             import requests as _req
             h_val = entry_host.get().strip() or "127.0.0.1"
@@ -1828,7 +1870,7 @@ class FloatingAssistantWidget:
 
             def _do():
                 try:
-                    res = _req.get(url, timeout=4)
+                    res = _req.get(url, headers={"Authorization": f"Bearer {wh_token}"}, timeout=4)
                     if res.status_code == 200:
                         data = res.json()
                         return True, f"HTTP 200 OK ({url})\n{data.get('service', '')} · {data.get('persona', '')}"
@@ -1868,9 +1910,11 @@ class FloatingAssistantWidget:
             self.db.set_setting("discord_enabled", "true" if var_dc_on.get() else "false")
             self.db.set_setting("discord_token", entry_dc_tok.get().strip())
             self.db.set_setting("discord_channel_id", entry_dc_chan.get().strip())
+            self.db.set_setting("discord_user_id", entry_dc_user.get().strip())
 
             self.db.set_setting("telegram_enabled", "true" if var_tg_on.get() else "false")
             self.db.set_setting("telegram_token", entry_tg_tok.get().strip())
+            self.db.set_setting("telegram_chat_id", entry_tg_chat.get().strip())
 
             notes = []
             if self.on_bot_config_changed:

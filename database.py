@@ -149,11 +149,14 @@ class DatabaseManager:
                 "webhook_enabled": "false",
                 "webhook_host": "127.0.0.1",
                 "webhook_port": "8080",
+                "webhook_token": "",
                 "telegram_enabled": "false",
                 "telegram_token": "",
+                "telegram_chat_id": "",
                 "discord_enabled": "false",
                 "discord_token": "",
                 "discord_channel_id": "",
+                "discord_user_id": "",
                 "db_sync_seq": "0",
                 "last_remote_event": "",
                 "sync_baseline": ""
@@ -609,8 +612,11 @@ class DatabaseManager:
                     next_row = ws_log.max_row + 1
                     matched = log_entry.get("matched_names") or []
                     ws_log.cell(row=next_row, column=2, value=now_str)
-                    ws_log.cell(row=next_row, column=3, value=log_entry.get("channel", "Desktop Widget"))
-                    ws_log.cell(row=next_row, column=4, value=log_entry.get("message", ""))
+                    # Channel and message come from outside (bots, webhook): store them as text so "=..." is never a formula
+                    for col, key, default in ((3, "channel", "Desktop Widget"), (4, "message", "")):
+                        text_cell = ws_log.cell(row=next_row, column=col)
+                        text_cell.value = str(log_entry.get(key, default))
+                        text_cell.data_type = "s"
                     ws_log.cell(row=next_row, column=5, value=tr("db_log_matched", lang, count=len(matched), names=", ".join(matched[:3])))
                     ws_log.cell(row=next_row, column=6, value=log_entry.get("coaching", ""))
                     ws_log.cell(row=next_row, column=7, value=tr("db_log_status_ok", lang))

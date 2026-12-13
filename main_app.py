@@ -98,7 +98,9 @@ def main():
         if db.get_setting("discord_enabled", "false") == "true":
             dc_token = db.get_setting("discord_token", "") or os.getenv("DISCORD_BOT_TOKEN", "")
             dc_chan = db.get_setting("discord_channel_id", "") or os.getenv("DISCORD_CHANNEL_ID", "")
-            dc = DiscordBotRunner(dc_token, db, engine, allowed_channel_id=dc_chan, on_checkin=on_remote_checkin)
+            dc_user = db.get_setting("discord_user_id", "") or os.getenv("DISCORD_USER_ID", "")
+            dc = DiscordBotRunner(dc_token, db, engine, allowed_channel_id=dc_chan, on_checkin=on_remote_checkin,
+                                  allowed_user_id=dc_user)
             ok, msg = dc.start()
             services["discord"] = dc if ok else None
             status_notes.append(msg)

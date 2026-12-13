@@ -34,7 +34,7 @@
 2. 使いたい連携をオンにして **`[保存して即時接続]`** をクリック：
    - **Telegram AI アシスタント Bot:** `@BotFather` のトークンだけで外部回線（LTE/5G）からも常時受信可能（HTTP Long-Polling）
    - **Discord AI アシスタント Bot:** 外部トンネル不要で Discord Gateway v10（WSS）+ REST に直接接続
-   - **ローカル Webhook ブリッジ (`127.0.0.1` / `0.0.0.0:8080`):** Android `HTTP Request Shortcuts` / `MacroDroid`、自宅 Wi-Fi 専用補助 iPhone（`ショートカット`）等からのローカル HTTP 自動化に対応
+   - **ローカル Webhook ブリッジ (`127.0.0.1:8080`、トークン必須):** Android `HTTP Request Shortcuts` / `MacroDroid`、自宅 Wi-Fi 専用補助 iPhone（`ショートカット`）等からのローカル HTTP 自動化に対応
 
 ---
 
@@ -49,7 +49,7 @@
 > - **安全なコツ:** Telegram の `Saved Messages` に `@BotFather` と送信して青いリンクをタップすると偽物を確実に回避できます。
 
 1. **トークン発行:** 公式 `@BotFather` → `[START]` → `/newbot` → 表示名と末尾が `bot` の英数字 ID を入力 → **HTTP API Token** をコピー
-2. **アプリ接続:** 設定画面 **`Bot Token:`** に貼り付け → **`[接続テスト]`** → **`📱 Telegram AI アシスタント Bot`** にチェック → **`[保存して即時接続]`** → `t.me/自分のBotID` で `[START]`
+2. **アプリ接続:** 設定画面 **`Bot Token:`** に貼り付け → **`[接続テスト]`** → **`📱 Telegram AI アシスタント Bot`** にチェック → **`[保存して即時接続]`** → `t.me/自分のBotID` で `[START]` → Bot が返信で知らせる Chat ID を **`自分の Chat ID:`** に入力して再度保存 *(Bot はそのチャットにのみ応答します。ID を保存するまでは Chat ID を知らせるだけで、何も記録しません。)*
 3. **コマンド例:** `/status`、`/nudge`、`/review`、`/昨日 <内容>`（または `/yesterday`、`/어제`、`/昨天`）、通常の自然文
 
 ---
@@ -92,6 +92,7 @@
    * **`専用 Channel ID（任意）:`**
      * **ID を入力した場合:** その専用チャンネル内では `@メンション` なしの通常文も即時チェックインされます。
      * **空欄のままの場合:** Bot との **1対1 DM 全体**、およびサーバー内で **`@Bot名` メンション** または **`!status` / `!nudge` / `!review` / `!昨日 <内容>`** にのみ反応します。
+   * **`自分の User ID (必須):`** 開発者モード ON の状態で自分の名前を右クリック → **`ユーザーIDをコピー`** して貼り付けます。Bot は DM でもチャンネルでもこのアカウントのメッセージだけを処理し、空欄のままでは起動しません。
    * **`💬 Discord AI アシスタント Bot`** をチェック
 3. 最下部 **`[保存して即時接続]`** をクリックし、上部ステータスに **`🟢 受信中`** が表示されれば完了です。
 
@@ -114,19 +115,22 @@
 ### 🔹 方法 C: Android (`HTTP Request Shortcuts` / `MacroDroid`) · Wi-Fi 補助 iPhone · ローカル Webhook
 **Android 端末**、**SIM なし自宅 Wi-Fi 専用 iPhone**、またはローカル HTTP 自動化からワンタップ記録ができます。
 
-1. アプリの Bot 設定画面で **Host を `0.0.0.0`**、**Port を `8080`** に設定して保存します。
+1. アプリの Bot 設定画面で **ローカル Webhook ブリッジ** を有効にし、**Port `8080`** で保存します。既定の **Host `127.0.0.1`** はこの PC からのみ接続できます。自宅 Wi-Fi のスマホから接続する場合は Host を **`0.0.0.0`** に変更してください。同じネットワークのすべての機器にポートが開くため、信頼できるネットワークでのみ使用してください。
+   * **トークン (必須):** 同じカードに表示される **`トークン:`** をコピーします。`/health` 以外のすべてのリクエストはヘッダー `Authorization: Bearer <トークン>` が必要で、ない場合は `401` で拒否されます。
    * *(💡 **Windows ファイアウォール注意:** Windows の Wi-Fi プロファイルが **`パブリック (Public)`** だとスマホからの着信が遮断されます。ネットワーク設定から **`プライベート (Private)`** に変更するか、TCP `8080` 番の受信規則を許可してください。)*
 2. アプリ内の **`[🧪 テスト送信]`** で `http://127.0.0.1:8080/stats` が `HTTP 200 OK` になることを確認します。
-3. PC の Wi-Fi IPv4 アドレス（`ipconfig` → Wireless LAN adapter Wi-Fi 例: `192.168.x.x`、WSL/VirtualBox 仮想 NIC は除く）を確認し、スマホのブラウザで `http://<PCのLAN_IP>:8080/stats` が開くことを先にテストします。
+3. PC の Wi-Fi IPv4 アドレス（`ipconfig` → Wireless LAN adapter Wi-Fi 例: `192.168.x.x`、WSL/VirtualBox 仮想 NIC は除く）を確認し、スマホのブラウザで `http://<PCのLAN_IP>:8080/health` が開くことを先にテストします。 *(`/health` はトークンなしで開ける唯一のアドレスです。)*
 4. **Android 設定例（Google Play 無料アプリ推奨：`HTTP Request Shortcuts` — Roland Meyer 作）:**
    - `+` 新規作成 → **Regular Shortcut** → Method: **`POST`**
    - URL: **`http://<PCのLAN_IP>:8080/checkin`**  
      *(⚠️ 初期値で `https://` が入っていることが多いため、必ず **`http://`** へ変更してください。`https://` のまま送信すると `unable to parse TLS packet header` エラーになります。)*
    - Request Body 形式: `Parameters` ではなく **`Custom Text`** を選択、Content-Type: **`application/json`**
+   - Headers: **`Authorization`** ヘッダーを追加し、値に **`Bearer <トークン>`** を入力 *(手順 1 でコピーしたトークン)*
    - Body 本文 *(全角の丸括弧引用符 `“ ”` ではなく半角直線 `"` を使用してください。不正 JSON は `400 Bad Request` になります)*:  
      `{"message": "{習慣メッセージ}", "channel": "Android"}` *(ホーム画面ウィジェット配置が可能)*
 5. **補助用 Wi-Fi iPhone（デスク設置用など）:**
    - Apple **`ショートカット`** → **URL の内容を取得**（`http://<PCのLAN_IP>:8080/checkin`、方法 `POST`、JSON 本文 `{"message": "...", "channel": "iPhone Wi-Fi"}`）
+   - 同じアクションの **ヘッダ** に `Authorization` = `Bearer <トークン>` を追加します。
 
 | メソッド | エンドポイント | 説明 |
 |:---:|:---|:---|
@@ -135,6 +139,8 @@
 | `POST` | `/checkin` | 自然文ログを登録（`message`、任意: `channel`, `date`, `day_offset`） |
 | `POST` | `/nudge` | 現在時間帯に応じたスマートナッジを取得 |
 | `POST` | `/review` | 週間レポート生成 ＆ Excel 週次レビュー更新 |
+
+`/health` 以外のすべてのエンドポイントはトークンヘッダーが必要です。64KB を超えるリクエストボディは `413` で拒否されます。
 
 ---
 
