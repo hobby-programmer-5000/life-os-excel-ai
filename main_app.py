@@ -154,14 +154,23 @@ def main():
         if tray:
             tray.show_notification(title, message)
 
+    _exiting = False
+
     def exit_application():
+        nonlocal _exiting
+        if _exiting:
+            return
+        _exiting = True
         for svc_key in ("bridge", "telegram", "discord"):
             if services[svc_key]:
                 services[svc_key].stop()
         if hotkey:
             hotkey.stop()
         if tray and tray.icon:
-            tray.icon.stop()
+            try:
+                tray.icon.stop()
+            except Exception:
+                pass
         root.after(0, root.destroy)
         sys.exit(0)
 

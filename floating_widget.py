@@ -96,6 +96,7 @@ class FloatingAssistantWidget:
         self._full_checklist_win = None
         self._keyword_help_win = None
         self._bot_settings_win = None
+        self._settings_win = None
         self._quick_canvas = None
         self._quick_scroll_top = 0.0
         self._last_sync_seq, last_evt = self.db.get_sync_state()
@@ -226,6 +227,7 @@ class FloatingAssistantWidget:
         def _enter(_e):
             try:
                 if str(widget.cget("state")) == "disabled":
+                    widget.config(cursor="")
                     return
             except Exception:
                 pass
@@ -242,6 +244,11 @@ class FloatingAssistantWidget:
                 cfg["fg"] = fg_idle
             if icons:
                 cfg["image"] = icons[0]
+            try:
+                if str(widget.cget("state")) != "disabled":
+                    cfg["cursor"] = "hand2"
+            except Exception:
+                pass
             widget.config(**cfg)
 
         widget.bind("<Enter>", _enter)
@@ -304,7 +311,7 @@ class FloatingAssistantWidget:
         return row, lbl
 
     def _close_child_popups(self):
-        for attr in ("_full_checklist_win", "_keyword_help_win", "_bot_settings_win"):
+        for attr in ("_full_checklist_win", "_keyword_help_win", "_bot_settings_win", "_settings_win"):
             win = getattr(self, attr, None)
             if win and win.winfo_exists():
                 try:
@@ -944,7 +951,8 @@ class FloatingAssistantWidget:
 
     def _on_periodic_nudge_timer(self):
         self.trigger_nudge(is_auto=True)
-        self.root.deiconify()
+        if self.root.winfo_viewable():
+            self.root.deiconify()
         self._schedule_next_nudge()
 
     # --- Live Remote Sync ---
@@ -1280,6 +1288,11 @@ class FloatingAssistantWidget:
 
     # --- Settings Dialog (with Language Selector!) ---
     def open_settings_dialog(self):
+        if self._settings_win and self._settings_win.winfo_exists():
+            self._settings_win.lift()
+            self._settings_win.focus_force()
+            return
+
         from assistant_engine import WindowsAutostartManager
 
         f_fam = self._font()
@@ -1288,6 +1301,7 @@ class FloatingAssistantWidget:
         personas = get_personas(lang)
 
         win = tk.Toplevel(self.root)
+        self._settings_win = win
         apply_tk_app_icon(win, cache_owner=self)
         win.title(self._t("set_win_title", app_name=app_name))
         dlg_h = min(730, self.root.winfo_screenheight() - 50)
@@ -1371,6 +1385,11 @@ class FloatingAssistantWidget:
 
         var_toast = tk.BooleanVar(value=self.db.get_setting("toast_enabled", "true") == "true")
         tk.Checkbutton(content, text=self._t("set_chk_toast"), variable=var_toast,
+                       font=(f_fam, 9), bg=self.c_bg, fg=self.c_text, selectcolor=self.c_surface_alt,
+                       activebackground=self.c_bg, activeforeground=self.c_text).pack(anchor="w", pady=2)
+
+        var_auto_sync = tk.BooleanVar(value=self.db.get_setting("auto_sync_excel", "true") == "true")
+        tk.Checkbutton(content, text=self._t("set_chk_auto_sync"), variable=var_auto_sync,
                        font=(f_fam, 9), bg=self.c_bg, fg=self.c_text, selectcolor=self.c_surface_alt,
                        activebackground=self.c_bg, activeforeground=self.c_text).pack(anchor="w", pady=2)
 
@@ -1466,6 +1485,7 @@ class FloatingAssistantWidget:
         win._lbl_opacity_val = lbl_opacity_val
 
         def cancel_settings():
+            self._settings_win = None
             try:
                 self.root.attributes("-alpha", init_opacity)
             except Exception:
@@ -1492,6 +1512,7 @@ class FloatingAssistantWidget:
             self.db.set_setting("always_on_top", "true" if var_top.get() else "false")
             self.db.set_setting("sound_enabled", "true" if var_sound.get() else "false")
             self.db.set_setting("toast_enabled", "true" if var_toast.get() else "false")
+            self.db.set_setting("auto_sync_excel", "true" if var_auto_sync.get() else "false")
             self.root.attributes("-topmost", var_top.get())
 
             try:

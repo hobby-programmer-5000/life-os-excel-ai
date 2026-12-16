@@ -31,7 +31,7 @@ THEME = {
     # 30% Monochrome Typography Hierarchy
     "text": "#F4F4F5",         # Primary legible off-white (Zinc 100)
     "sub": "#A1A1AA",          # Muted labels & metadata (Zinc 400)
-    "muted": "#71717A",        # Placeholder & subtle hints (Zinc 500)
+    "muted": "#8B8B94",        # Placeholder & subtle hints (Zinc 450 — WCAG AA ≥ 4.5:1 on all surfaces)
 
     # 10% Intentional Functional Semantic States
     "cta_bg": "#F4F4F5",       # Primary neutral CTA button fill
