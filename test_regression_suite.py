@@ -15,6 +15,7 @@ import re
 import sys
 import json
 import time
+import shutil
 import socket
 import sqlite3
 import tempfile
@@ -71,7 +72,7 @@ from floating_widget import FloatingAssistantWidget
 from tray_manager import SystemTrayManager, create_tray_icon_image
 from app_icon import get_app_icon_paths
 from ui_theme import THEME, get_lucide_dir, render_lucide_icon
-from i18n import detect_system_language, get_app_name, resolve_language, SHEET_TITLES, tr, format_date_nav_labels
+from i18n import detect_system_language, get_app_name, resolve_language, SHEET_TITLES, tr, format_date_nav_labels, format_date_banner
 from i18n_habits import get_habits_catalog
 from i18n_personas import get_personas
 from build_exe import generate_version_info_file, verify_clean_exe_bundle
@@ -81,6 +82,26 @@ def find_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+@contextlib.contextmanager
+def fake_today(day: datetime.date):
+    """Let datetime.date.today() return the given day. Yields the class; set .now to move the clock."""
+    real = datetime.date
+
+    class Meta(type(real)):
+        def __instancecheck__(cls, obj):
+            return isinstance(obj, real)
+
+    class FakeDate(real, metaclass=Meta):
+        now = day
+
+        @classmethod
+        def today(cls):
+            return cls.fromisoformat(cls.now.isoformat())
+
+    with patch.object(datetime, "date", FakeDate):
+        yield FakeDate
 
 
 class TestExcelRegression(unittest.TestCase):
@@ -259,6 +280,225 @@ class TestSQLiteAndBidirectionalSync(unittest.TestCase):
             ok_lock, msg_lock = self.db.sync_to_excel(excel_path=str(self.xlsx_path))
             self.assertFalse(ok_lock)
             self.assertIn("열려 있습니다", msg_lock)
+
+    def _done(self) -> set:
+        """{(date, habit id)} of all checks stored in SQLite."""
+        with contextlib.closing(sqlite3.connect(self.db_path)) as conn:
+            return set(conn.execute("SELECT check_date, habit_id FROM daily_checks WHERE status = 1").fetchall())
+
+    def _save_in_excel(self, cells: dict, day: datetime.date = None, clear: bool = False):
+        """What the user does in Excel: change tracker cells {(weekday, habit id): value} and save, on the given day."""
+        time.sleep(0.12)
+        wb = openpyxl.load_workbook(self.xlsx_path)
+        ws = DatabaseManager._find_sheet(wb, "tracker")
+        if clear:
+            for row in ws.iter_rows(min_row=5, max_row=39, min_col=4, max_col=10):
+                for cell in row:
+                    cell.value = None
+        for (weekday, hid), val in cells.items():
+            ws.cell(row=hid + 4, column=4 + weekday).value = val
+        wb.save(self.xlsx_path)
+        wb.close()
+        if day:
+            noon = datetime.datetime(day.year, day.month, day.day, 12).timestamp()
+            os.utime(self.xlsx_path, (noon, noon))
+
+    def test_replaced_workbook_never_removes_checks(self):
+        week_start, _ = self.db._get_week_dates()
+        mon, tue = week_start.isoformat(), (week_start + datetime.timedelta(days=1)).isoformat()
+        self.db.toggle_check(mon, 7, status=1)
+        self.assertTrue(self.db.sync_to_excel()[0])
+
+        time.sleep(0.12)
+        self.xlsx_path.unlink()  # the next sync builds a blank workbook in its place
+        self.db.toggle_check(tue, 15, status=1)
+        self.assertTrue(self.db.sync_to_excel()[0])
+        self.assertEqual(self._done(), {(mon, 7), (tue, 15)})
+
+        time.sleep(0.12)
+        self.xlsx_path = self.tmp / "other.xlsx"  # another workbook, with a tick of its own
+        build_life_os_workbook(str(self.xlsx_path), lang="en")
+        self._save_in_excel({(0, 3): 1})
+        self.db.set_setting("excel_path", str(self.xlsx_path))
+        self.assertEqual(self.db.check_and_pull_excel_if_modified(), (True, 1))
+        self.assertEqual(self._done(), {(mon, 7), (tue, 15), (mon, 3)})
+
+        # From here on it is the known workbook: a tick removed in Excel is removed again.
+        self._save_in_excel({(0, 3): None})
+        self.assertEqual(self.db.check_and_pull_excel_if_modified(), (True, 1))
+        self.assertEqual(self._done(), {(mon, 7), (tue, 15)})
+
+    def test_app_checks_survive_repeated_excel_saves(self):
+        today = datetime.date.today()
+        day, wd = today.isoformat(), today.weekday()
+        self.db.toggle_check(day, 1, status=1)
+        self.db.toggle_check(day, 2, status=1)
+        self.assertTrue(self.db.sync_to_excel()[0])
+
+        # Excel keeps the file open, so the app cannot write its two changes into it.
+        self.db.toggle_check(day, 7, status=1)
+        self.db.toggle_check(day, 2, status=0)
+        with patch("openpyxl.Workbook.save", side_effect=PermissionError("locked")):
+            self.assertFalse(self.db.sync_to_excel()[0])
+        for hid in (3, 4):
+            self._save_in_excel({(wd, hid): 1})
+            self.assertEqual(self.db.check_and_pull_excel_if_modified(), (True, 1))
+        self.assertEqual(self._done(), {(day, 1), (day, 7), (day, 3), (day, 4)})
+
+        # A tick the user really removes in Excel still goes.
+        self._save_in_excel({(wd, 1): None})
+        self.assertEqual(self.db.check_and_pull_excel_if_modified(), (True, 1))
+        self.assertTrue(self.db.sync_to_excel()[0])
+        self.assertEqual(self._done(), {(day, 7), (day, 3), (day, 4)})
+
+    def _future_days(self) -> list:
+        """22 days from a Monday two weeks ahead: a file time set to one of them is newer than the app's own saves."""
+        today = datetime.date.today()
+        mon = today + datetime.timedelta(days=14 - today.weekday())
+        return [mon + datetime.timedelta(days=i) for i in range(22)]
+
+    def test_last_weeks_sheet_is_not_imported_as_this_week(self):
+        days = self._future_days()
+        iso = [d.isoformat() for d in days]
+        with fake_today(days[3]) as clock:
+            for hid in (7, 8, 9):
+                self.db.toggle_check(iso[3], hid, status=1)
+            self.assertTrue(self.db.sync_to_excel()[0])
+
+            # The app's own weekly review on Sunday is no edit by the user.
+            clock.now = days[6]
+            self.assertTrue(self.db.write_weekly_review_to_excel("review")[0])
+            self.assertEqual(self.db.check_and_pull_excel_if_modified(), (False, 0))
+
+            # Edited on Sunday, first seen on Monday: both edits belong to the old week.
+            self._save_in_excel({(6, 3): 1, (3, 9): None}, day=days[6])
+            clock.now = days[7]
+            self.assertTrue(self.db.sync_to_excel()[0])
+            expected = {(iso[3], 7), (iso[3], 8), (iso[6], 3)}
+            self.assertEqual(self._done(), expected)
+
+            # The sheet names its week. An edit made two days into the week after it still is of the named week,
+            # a removed tick and a tick on a weekday that has come again included.
+            self.db.toggle_check(iso[7], 9, status=1)
+            self.assertTrue(self.db.sync_to_excel()[0])
+            clock.now = days[16]
+            self._save_in_excel({(1, 4): 1, (4, 5): 1, (0, 9): None}, day=days[16])
+            self.assertEqual(self.db.check_and_pull_excel_if_modified(), (True, 3))
+            expected |= {(iso[8], 4), (iso[11], 5)}
+            self.assertEqual(self._done(), expected)
+            self.assertTrue(self.db.sheet_is_of_a_past_week())
+            self.assertTrue(self.db.sync_to_excel()[0])
+            self.assertFalse(self.db.sheet_is_of_a_past_week())
+
+    def test_sheet_shows_its_week_and_leaves_user_text_alone(self):
+        def label():
+            wb = openpyxl.load_workbook(self.xlsx_path)
+            try:
+                return DatabaseManager._find_sheet(wb, "tracker")["B3"].value
+            finally:
+                wb.close()
+
+        days = self._future_days()
+        with fake_today(days[0]) as clock:
+            for lang in ("ko", "en", "ja", "zh"):
+                self.db.set_setting("language", lang)
+                self.assertTrue(self.db.sync_to_excel()[0])
+                self.assertEqual(label(), tr("db_track_week", lang, start=days[0].isoformat(), end=days[6].isoformat()))
+            clock.now = days[7]
+            self.assertTrue(self.db.sync_to_excel()[0])
+            self.assertIn(f"{days[7]} ~ {days[13]}", label())
+            wb = openpyxl.load_workbook(self.xlsx_path)
+            DatabaseManager._find_sheet(wb, "tracker")["B3"].value = "my own note"
+            wb.save(self.xlsx_path)
+            wb.close()
+            self.assertTrue(self.db.sync_to_excel()[0])
+            self.assertEqual(label(), "my own note")
+
+    def test_old_copy_of_the_workbook_never_removes_checks(self):
+        day, wd = datetime.date.today().isoformat(), datetime.date.today().weekday()
+        old = self.tmp / "old_copy.xlsx"
+        for hid in (1, 2):
+            self.db.toggle_check(day, hid, status=1)
+        self.assertTrue(self.db.sync_to_excel()[0])
+        shutil.copy2(self.xlsx_path, old)
+        time.sleep(0.12)
+        self.db.toggle_check(day, 3, status=1)
+        self.assertTrue(self.db.sync_to_excel()[0])
+
+        # Put back and saved with two edits: only these two count, although check 3 is not in the copy.
+        shutil.copy2(old, self.xlsx_path)
+        self._save_in_excel({(wd, 4): 1, (wd, 1): None})
+        self.assertEqual(self.db.check_and_pull_excel_if_modified(), (True, 2))
+        self.assertEqual(self._done(), {(day, 2), (day, 3), (day, 4)})
+
+        # Put back without an edit, after a tick made in Excel that the app has read but not written yet.
+        self.assertTrue(self.db.sync_to_excel()[0])
+        shutil.copy2(self.xlsx_path, old)
+        self._save_in_excel({(wd, 5): 1})
+        self.assertEqual(self.db.check_and_pull_excel_if_modified(), (True, 1))
+        shutil.copy2(old, self.xlsx_path)
+        self.assertEqual(self.db.check_and_pull_excel_if_modified(), (True, 0))
+        self._save_in_excel({(wd, 6): 1})
+        self.assertEqual(self.db.check_and_pull_excel_if_modified(), (True, 1))
+        self.assertEqual(self._done(), {(day, h) for h in (2, 3, 4, 5, 6)})
+
+    def test_workbook_restores_checks_a_database_lacks(self):
+        days = self._future_days()
+        iso = [d.isoformat() for d in days]
+        with fake_today(days[2]) as clock:
+            self.db.toggle_check(iso[1], 7, status=1)
+            self.assertTrue(self.db.sync_to_excel()[0])
+            backup = self.tmp / "backup.db"
+            with contextlib.closing(sqlite3.connect(self.db_path)) as src, contextlib.closing(sqlite3.connect(backup)) as dst:
+                src.backup(dst)
+            time.sleep(0.12)
+            self.db.toggle_check(iso[2], 8, status=1)
+            self.assertTrue(self.db.sync_to_excel()[0])
+
+            clock.now = days[7]  # a new week, and an older or an empty database next to the workbook
+            for name in ("backup.db", "new.db"):
+                self.db_path = self.tmp / name
+                db = DatabaseManager(db_path=self.db_path)
+                db.set_setting("excel_path", str(self.xlsx_path))
+                copy = self.xlsx_path.read_bytes()
+                AssistantEngine(db)
+                self.assertTrue(db.sync_to_excel()[0])
+                self.assertEqual(self._done(), {(iso[1], 7), (iso[2], 8)}, name)
+                self.xlsx_path.write_bytes(copy)
+
+    def test_workbook_of_an_older_version_without_a_stamp(self):
+        def as_older_version_left_it():
+            wb = openpyxl.load_workbook(self.xlsx_path)
+            del wb.custom_doc_props["LifeOSSync"]
+            wb.save(self.xlsx_path)
+            wb.close()
+            baseline = self.db._load_baseline()
+            baseline = {k: baseline[k] for k in ("week_start", "matrix")}
+            baseline["excel_mtime"] = self.xlsx_path.stat().st_mtime
+            self.db.set_setting("sync_baseline", json.dumps(baseline))
+
+        days = self._future_days()
+        iso = [d.isoformat() for d in days]
+        with fake_today(days[0]) as clock:
+            for hid in (7, 8, 9):
+                self.db.toggle_check(iso[0], hid, status=1)
+            self.assertTrue(self.db.sync_to_excel()[0])
+            as_older_version_left_it()
+            # Tuesday's new tick is of the new week, Friday's can only be of the old one, and nothing is removed.
+            clock.now = days[9]
+            self._save_in_excel({(1, 4): 1, (4, 5): 1, (0, 9): None}, day=days[9])
+            self.assertEqual(self.db.check_and_pull_excel_if_modified(), (True, 2))
+            expected = {(iso[0], 7), (iso[0], 8), (iso[0], 9), (iso[8], 4), (iso[4], 5)}
+            self.assertEqual(self._done(), expected)
+
+            self.assertTrue(self.db.sync_to_excel()[0])
+            as_older_version_left_it()
+            # Emptied by the user for the new week: everything in the sheet is of the new week.
+            clock.now = days[15]
+            self._save_in_excel({(0, 7): 1, (1, 6): 1}, day=days[15], clear=True)
+            self.assertEqual(self.db.check_and_pull_excel_if_modified(), (True, 2))
+            expected |= {(iso[14], 7), (iso[15], 6)}
+            self.assertEqual(self._done(), expected)
 
     def test_cross_platform_base_dir_and_autostart(self):
         dist_dir = self.tmp / "repo" / "dist"
@@ -677,6 +917,44 @@ class TestBotConnectionsRegression(unittest.TestCase):
         bogus_reply = tg.handle_text_message("dk")
         self.assertIn("매칭된 습관 키워드가 없습니다", bogus_reply)
 
+    def test_telegram_checkin_counts_for_the_day_it_was_sent(self):
+        self.db.set_setting("telegram_chat_id", "1111")
+        self.db.set_setting("auto_sync_excel", "false")
+        today = datetime.date.today()
+        day = lambda back: (today - datetime.timedelta(days=back)).isoformat()  # noqa: E731
+        late = datetime.datetime.combine(today - datetime.timedelta(days=1), datetime.time(22, 0)).timestamp()
+        ahead = time.time() + 2 * 86400  # this PC's clock is behind
+        sent = [("감사일기 작성", late), ("/어제 찬물샤워", late), ("90분 딥워크 완료", time.time()),
+                ("명상 완료", ahead), ("독서 완료", None)]
+        updates = []
+        for n, (text, when) in enumerate(sent):
+            message = {"chat": {"id": 1111, "type": "private"}, "text": text}
+            if when is not None:
+                message["date"] = int(when)
+            updates.append({"update_id": n, "message": message})
+
+        tg = TelegramBotRunner("123:ABC", self.db, self.engine)
+        replies = []
+
+        def fake_call(method, params=None, timeout=30):
+            if method == "sendMessage":
+                replies.append(params["text"])
+                return {"ok": True}
+            tg._running = False
+            return {"ok": True, "result": updates}
+
+        tg._running = True
+        with patch.object(tg, "_call", fake_call), patch.object(TelegramBotRunner, "verify_token", return_value=(True, "x")):
+            tg._poll_loop()
+        self.assertEqual(len(replies), len(sent), tg.last_error)
+        self.assertIn(day(1), replies[0])
+        done = {b: {h for h, v in self.db.get_checks_for_date(day(b)).items() if v["status"] == 1} for b in (-2, 0, 1, 2)}
+        self.assertEqual(done[1], {15})
+        self.assertEqual(done[2], {7})
+        self.assertIn(2, done[0])
+        self.assertGreaterEqual(len(done[0]), 3)
+        self.assertEqual(done[-2], set())
+
     def test_live_configured_telegram_connection_readonly(self):
         root_db = PROJECT_ROOT / "life_os.db"
         tok = ""
@@ -1022,6 +1300,86 @@ class TestFloatingWidgetUIRegression(unittest.TestCase):
         self.assertTrue(res_dawn_only_bed.get("window_done"))
         self.assertTrue(all(is_habit_suitable_for_hour(hid, 21) for hid in (8, 9, 15)))
         self.assertFalse(any(is_habit_suitable_for_hour(hid, 3) for hid in (8, 9, 15, 34)))
+
+
+    def test_widget_left_on_today_follows_midnight(self):
+        self.db.set_setting("auto_sync_excel", "false")
+        day1 = datetime.date.today()
+        day2, day3 = (day1 + datetime.timedelta(days=i) for i in (1, 2))
+        with fake_today(day1) as clock:
+            clock.now = day2
+            self.widget._poll_remote_sync()
+            self.assertEqual(self.widget.current_date, day2)
+            self.assertEqual(self.widget.lbl_date.cget("text"), format_date_banner(day2, 0, self.db.get_language()))
+            self.widget.toggle_habit(5)
+            self.assertEqual(self.db.get_checks_for_date(day1.isoformat()), {})
+            self.assertEqual(self.db.get_checks_for_date(day2.isoformat())[5]["status"], 1)
+
+            clock.now = day3
+            self.widget.show_window()
+            self.assertEqual(self.widget.current_date, day3)
+
+            clock.now = day3 + datetime.timedelta(days=1)
+            with patch.object(self.engine, "get_smart_nudge", wraps=self.engine.get_smart_nudge) as nudge:
+                self.widget._on_periodic_nudge_timer()
+            self.assertEqual(nudge.call_args.args[0], clock.now.isoformat())
+
+            # A day the user went to stays; only its label changes.
+            self.widget.navigate_date(-1)
+            clock.now = day3 + datetime.timedelta(days=2)
+            self.widget._poll_remote_sync()
+            self.assertEqual(self.widget.current_date, day3)
+            self.assertEqual(self.widget.lbl_date.cget("text"), format_date_banner(day3, -2, self.db.get_language()))
+
+    def test_running_widget_puts_the_new_week_into_the_sheet(self):
+        today = datetime.date.today()
+        self.db.toggle_check(today.isoformat(), 7, status=1)
+        self.assertTrue(self.db.sync_to_excel()[0])
+        self.assertFalse(self.db.sheet_is_of_a_past_week())
+        monday = today + datetime.timedelta(days=7 - today.weekday())
+        with fake_today(monday):
+            with patch("openpyxl.Workbook.save", side_effect=PermissionError("locked")) as save:
+                self.widget._poll_remote_sync()
+                self.widget._poll_remote_sync()  # not again at once
+            self.assertEqual(save.call_count, 1)
+            self.assertTrue(self.db.sheet_is_of_a_past_week())
+            self.widget._next_week_sheet_try = 0.0
+            self.widget._poll_remote_sync()
+            self.assertFalse(self.db.sheet_is_of_a_past_week())
+        wb = openpyxl.load_workbook(self.xlsx)
+        ws = DatabaseManager._find_sheet(wb, "tracker")
+        self.assertIn(monday.isoformat(), ws["B3"].value)
+        self.assertNotEqual(ws.cell(row=11, column=4 + today.weekday()).value, 1)
+        wb.close()
+        self.assertEqual(self.db.get_checks_for_date(today.isoformat())[7]["status"], 1)
+
+    def test_checklist_window_writes_to_the_day_it_shows(self):
+        self.db.set_setting("auto_sync_excel", "false")
+        today = datetime.date.today().isoformat()
+        yesterday = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+        self.db.toggle_check(yesterday, 6, status=1)
+        self.widget.open_full_checklist_window()
+        win = self.widget._full_checklist_win
+        self.widget.btn_prev.invoke()
+        self.root.update()
+
+        def walk(w):
+            yield w
+            for c in w.winfo_children():
+                yield from walk(c)
+
+        titles = [w for w in walk(win) if w.winfo_class() == "Label"]
+        for hid in (5, 6):
+            title = next(w for w in titles if str(w.cget("text")).startswith(f"No.{hid} "))
+            button = next(w for w in title.master.master.winfo_children() if w.winfo_class() == "Button")
+            button.invoke()
+            self.assertIn(tr("chk_done", self.db.get_language()), button.cget("text"))
+        done = lambda d: {h for h, v in self.db.get_checks_for_date(d).items() if v["status"] == 1}  # noqa: E731
+        self.assertEqual(done(today), {5, 6})
+        self.assertEqual(done(yesterday), {6})
+        header = tr("full_header", self.db.get_language(), date=today, done=2)
+        self.assertIn(header, [w.cget("text") for w in titles])
+        win.destroy()
 
 
 class TestBuiltExecutableLive(unittest.TestCase):

@@ -39,8 +39,10 @@ def build_bot_status_text(db, engine) -> str:
     )
 
 
-def process_bot_message(db, engine, text: str, channel: str = "Bot", on_checkin=None, prefer_bang: bool = False) -> str:
-    """Process incoming chat commands (/ or !) or natural check-ins cleanly."""
+def process_bot_message(db, engine, text: str, channel: str = "Bot", on_checkin=None, prefer_bang: bool = False,
+                        today: datetime.date = None) -> str:
+    """Process incoming chat commands (/ or !) or natural check-ins cleanly.
+    today: the day the message was sent, for a check-in that arrives later. Default: the current day."""
     msg = (text or "").strip()
     if not msg:
         return ""
@@ -81,7 +83,8 @@ def process_bot_message(db, engine, text: str, channel: str = "Bot", on_checkin=
         rev = engine.generate_weekly_summary()
         return tr("tg_review_prefix", lang, report=rev["report"], status=rev["excel_status"])
 
-    target_date = datetime.date.today().isoformat()
+    today = today or datetime.date.today()
+    target_date = today.isoformat()
     clean_msg = msg
     yesterday_cmds = (
         "/yesterday", "/어제", "/昨日", "/昨天",
@@ -93,7 +96,7 @@ def process_bot_message(db, engine, text: str, channel: str = "Bot", on_checkin=
         if not clean_msg:
             msg_out = tr("tg_yesterday_empty", lang)
             return msg_out.replace("`/어제", "`!어제").replace("`/yesterday", "`!yesterday") if prefer_bang else msg_out
-        target_date = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+        target_date = (today - datetime.timedelta(days=1)).isoformat()
 
     res = engine.process_natural_checkin(clean_msg, date_str=target_date, channel=channel)
     if on_checkin:

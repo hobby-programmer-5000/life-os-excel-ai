@@ -16,12 +16,18 @@ import threading
 import subprocess
 import shutil
 import contextlib
+import re
+import uuid
 from pathlib import Path
 import openpyxl
+from openpyxl.packaging.custom import StringProperty
+from openpyxl.styles import Font
 from i18n import resolve_language, tr, SHEET_CANDIDATES
 
 EXCEL_LOCK = threading.RLock()
 LOG_FIRST_DATA_ROW = 5  # the log sheet has its banner in row 2 and its headers in row 4
+SHEET_STAMP = "LifeOSSync"  # custom document property, see DatabaseManager._read_stamp
+WEEK_LABEL_DATES = re.compile(r"\d{4}-\d{2}-\d{2} ~ \d{4}-\d{2}-\d{2}")
 
 # Cross-platform Base Directory Resolution (PyInstaller & cloned repo portable)
 def resolve_base_dir():
@@ -211,8 +217,8 @@ class DatabaseManager:
                 ws = self._find_sheet(wb, "tracker")
                 if ws is None:
                     return 0
-                today = datetime.date.today()
-                start_of_week = today - datetime.timedelta(days=today.weekday())
+                stamp = self._read_stamp(wb)
+                start_of_week = stamp[2] if stamp else self._get_week_dates()[0]
                 with self._get_connection() as conn:
                     cur = conn.cursor()
                     for day_offset in range(7):
@@ -463,6 +469,7 @@ class DatabaseManager:
                 target_path.parent.mkdir(parents=True, exist_ok=True)
                 from generate_excel import build_life_os_workbook
                 build_life_os_workbook(str(target_path), lang=self.get_language())
+                self.set_setting("sync_baseline", "")  # a blank workbook has nothing in common with the last one
             except Exception:
                 pass
         return target_path
@@ -481,15 +488,6 @@ class DatabaseManager:
         start_of_week = today - datetime.timedelta(days=today.weekday())
         return start_of_week, [(start_of_week + datetime.timedelta(days=i)).isoformat() for i in range(7)]
 
-    def _get_week_matrix_from_sqlite(self, week_dates: list) -> dict:
-        matrix = {}
-        for d_str in week_dates:
-            checks = self.get_checks_for_date(d_str)
-            for hid in range(1, 36):
-                if checks.get(hid, {}).get("status", 0) == 1:
-                    matrix[f"{d_str}:{hid}"] = 1
-        return matrix
-
     def _load_baseline(self) -> dict:
         raw = self.get_setting("sync_baseline", "")
         if not raw:
@@ -499,71 +497,153 @@ class DatabaseManager:
         except Exception:
             return {}
 
-    def _save_baseline(self, week_start_str: str, matrix: dict, excel_mtime: float):
+    def _save_baseline(self, week_start_str: str, matrix: dict, excel_mtime: float, file_id: str, sheet_id: str = None):
+        """Remember what the workbook held when it was last read or written.
+        matrix holds the ticks that are in the workbook itself. A tick that only SQLite has must stay out of it:
+        the next pull would take its empty cell for a tick the user removed in Excel."""
         self.set_setting("sync_baseline", json.dumps({
             "week_start": week_start_str,
             "excel_mtime": float(excel_mtime),
-            "matrix": matrix
+            "matrix": matrix,
+            "file": file_id,
+            "sheet": sheet_id
         }))
+
+    @staticmethod
+    def _workbook_id(target_path: Path, wb) -> str:
+        """Path and creation time: a workbook that was deleted and rebuilt, or newly chosen, gets another id."""
+        return f"{os.path.normcase(str(target_path.resolve()))}|{wb.properties.created}"
+
+    # Every write leaves a stamp in the workbook (a custom document property, which Excel keeps when it saves):
+    # which database wrote it, the number of the write, the week of the sheet and the ticks it then held. With it
+    # the user's edits can be told from the file alone, also in an old copy that was put back.
+    def _read_stamp(self, wb):
+        """(database id, write number, monday, ticks) of the last write by this app, or None."""
+        for prop in wb.custom_doc_props.props:
+            if prop.name == SHEET_STAMP:
+                try:
+                    db_id, number, week_start, bits = str(prop.value).split("|")
+                    bits = int(bits, 16)
+                    ticks = {(d, hid) for d in range(7) for hid in range(1, 36) if bits >> (d * 35 + hid - 1) & 1}
+                    return db_id, int(number), datetime.date.fromisoformat(week_start), ticks
+                except ValueError:
+                    return None
+        return None
+
+    def _write_stamp(self, wb, ws_track, week_start: datetime.date, ticks: set) -> str:
+        """Stamp the workbook and show the week of the sheet above the table. Returns the id of this write."""
+        db_id = self.get_setting("sync_db_id", "")
+        if not db_id:
+            db_id = uuid.uuid4().hex[:12]
+            self.set_setting("sync_db_id", db_id)
+        stamp = self._read_stamp(wb)
+        number = 1 + max(int(self.get_setting("sync_write_no", "0") or 0), stamp[1] if stamp and stamp[0] == db_id else 0)
+        self.set_setting("sync_write_no", str(number))
+        bits = sum(1 << (d * 35 + hid - 1) for d, hid in ticks)
+        if SHEET_STAMP in wb.custom_doc_props.names:
+            del wb.custom_doc_props[SHEET_STAMP]
+        wb.custom_doc_props.append(StringProperty(name=SHEET_STAMP, value=f"{db_id}|{number}|{week_start.isoformat()}|{bits:x}"))
+
+        label = ws_track["B3"]
+        # Only an empty cell or this app's own label: anything else there is the user's
+        if label.value in (None, "") or WEEK_LABEL_DATES.search(str(label.value)):
+            label.value = tr("db_track_week", self.get_language(), start=week_start.isoformat(),
+                             end=(week_start + datetime.timedelta(days=6)).isoformat())
+            label.font = Font(name="Malgun Gothic", size=10, bold=True, color="1E3A8A")
+        return f"{db_id}|{number}"
 
     def _pull_excel_changes_locked(self, target_path: Path) -> int:
         """Read Excel tracker and 3-way merge any manual Excel edits into SQLite."""
         if not target_path.is_file():
             return 0
-        start_of_week, week_dates = self._get_week_dates()
-        week_start_str = start_of_week.isoformat()
         baseline = self._load_baseline()
-        has_week_baseline = (baseline.get("week_start") == week_start_str) and isinstance(baseline.get("matrix"), dict)
-        b_matrix = baseline.get("matrix", {}) if has_week_baseline else {}
+        mtime = target_path.stat().st_mtime
 
         wb = openpyxl.load_workbook(target_path, read_only=True, data_only=False)
         try:
             ws = self._find_sheet(wb, "tracker")
             if ws is None:
                 return 0
-            excel_matrix = {}
+            file_id = self._workbook_id(target_path, wb)
+            stamp = self._read_stamp(wb)
+            ticks = set()  # (weekday 0=Mon, habit id)
             for row_idx, row_vals in enumerate(ws.iter_rows(min_row=5, max_row=39, min_col=4, max_col=10, values_only=True), start=5):
                 hid = row_idx - 4
                 for day_offset, val in enumerate(row_vals):
                     if self._cell_to_flag(val) == 1:
-                        excel_matrix[f"{week_dates[day_offset]}:{hid}"] = 1
+                        ticks.add((day_offset, hid))
         finally:
             wb.close()
 
-        sqlite_matrix = self._get_week_matrix_from_sqlite(week_dates)
+        # What this very file held when it was last seen. An older file time means that an old copy was put back.
+        synced_start, synced_ticks = None, set()
+        if (isinstance(baseline.get("matrix"), dict) and baseline.get("file", file_id) == file_id
+                and mtime >= float(baseline.get("excel_mtime", 0.0) or 0.0) - 0.05):
+            synced_start, synced_dates = self._get_week_dates(datetime.date.fromisoformat(baseline["week_start"]))
+            synced_ticks = {(d, hid) for d, d_str in enumerate(synced_dates) for hid in range(1, 36)
+                            if baseline["matrix"].get(f"{d_str}:{hid}", 0) == 1}
+        sheet_id = f"{stamp[0]}|{stamp[1]}" if stamp else None
+        last_id = baseline.get("sheet")
+        if "matrix" in baseline and "sheet" not in baseline:
+            stamp, last_id = None, sheet_id  # last synced by a version without stamps: one in the file is out of date
+
+        if stamp:
+            sheet_start = stamp[2]
+            if synced_start and last_id == sheet_id:
+                sheet_start, before = synced_start, synced_ticks
+            elif stamp[0] == self.get_setting("sync_db_id", "") and stamp[1] <= int(self.get_setting("sync_write_no", "0") or 0):
+                before = stamp[3]
+            else:
+                before = None  # written by another database, or after this one was backed up: only add
+            sheet_dates = self._get_week_dates(sheet_start)[1]
+            if before is None:
+                edits = {(sheet_dates[d], hid): 1 for d, hid in ticks}
+            else:
+                edits = {(sheet_dates[d], hid): int((d, hid) in ticks) for d, hid in ticks ^ before}
+        else:
+            # No stamp: the workbook of an older version or one this app never wrote. The sheet has no dates, so its
+            # week follows from the day it was saved.
+            saved_on = min(datetime.date.fromtimestamp(mtime), datetime.date.today())
+            sheet_start, sheet_dates = self._get_week_dates(saved_on)
+            edits = {(sheet_dates[d], hid): 1 for d, hid in ticks}
+            if synced_start and last_id == sheet_id:
+                if saved_on <= synced_start + datetime.timedelta(days=6):
+                    # Saved in the week the sheet was written for: every edit, also a removed tick, is of that week.
+                    sheet_start, sheet_dates = synced_start, synced_dates
+                    edits = {(sheet_dates[d], hid): int((d, hid) in ticks) for d, hid in ticks ^ synced_ticks}
+                elif 2 * len(ticks & synced_ticks) >= len(synced_ticks):
+                    # Saved later, but still the old week's sheet. Only new ticks count: for the week of the save if
+                    # their weekday had come by then, else for the old week. Nothing is removed from either week.
+                    saved_dates, sheet_start, sheet_dates = sheet_dates, synced_start, synced_dates
+                    edits = {((saved_dates if d <= saved_on.weekday() else synced_dates)[d], hid): 1
+                             for d, hid in ticks - synced_ticks}
+                # Else most old ticks are gone: the user started a new week in the sheet.
+
         changes = 0
         with self._get_connection() as conn:
             cur = conn.cursor()
-            for d_str in week_dates:
-                for hid in range(1, 36):
-                    key = f"{d_str}:{hid}"
-                    e_val = excel_matrix.get(key, 0)
-                    s_val = sqlite_matrix.get(key, 0)
-                    if has_week_baseline:
-                        b_val = b_matrix.get(key, 0)
-                        if e_val != b_val and e_val != s_val:
-                            cur.execute("""
-                            INSERT OR REPLACE INTO daily_checks (check_date, habit_id, status, memo, created_at)
-                            VALUES (?, ?, ?, 'Synced from Excel', CURRENT_TIMESTAMP)
-                            """, (d_str, hid, e_val))
-                            changes += 1
-                    else:
-                        if e_val == 1 and s_val == 0:
-                            cur.execute("""
-                            INSERT OR REPLACE INTO daily_checks (check_date, habit_id, status, memo, created_at)
-                            VALUES (?, ?, 1, 'Synced from Excel', CURRENT_TIMESTAMP)
-                            """, (d_str, hid))
-                            changes += 1
+            for (d_str, hid), status in sorted(edits.items()):
+                cur.execute("SELECT status FROM daily_checks WHERE check_date = ? AND habit_id = ?", (d_str, hid))
+                row = cur.fetchone()
+                if (row[0] if row else 0) == status:
+                    continue
+                cur.execute("""
+                INSERT OR REPLACE INTO daily_checks (check_date, habit_id, status, memo, created_at)
+                VALUES (?, ?, ?, 'Synced from Excel', CURRENT_TIMESTAMP)
+                """, (d_str, hid, status))
+                changes += 1
             if changes > 0:
                 self._bump_sync_seq(conn)
 
-        merged_matrix = self._get_week_matrix_from_sqlite(week_dates)
-        try:
-            mtime = target_path.stat().st_mtime
-        except Exception:
-            mtime = 0.0
-        self._save_baseline(week_start_str, merged_matrix, mtime)
+        self._save_baseline(sheet_start.isoformat(), {f"{sheet_dates[d]}:{hid}": 1 for d, hid in ticks}, mtime,
+                            file_id, sheet_id)
         return changes
+
+    def sheet_is_of_a_past_week(self) -> bool:
+        """True while the synced workbook still shows a week that is over."""
+        week_start = self._load_baseline().get("week_start")
+        return (bool(week_start) and week_start < self._get_week_dates()[0].isoformat()
+                and self._resolve_excel_target(auto_create=False).is_file())
 
     def sync_from_excel(self, excel_path: str = None) -> tuple:
         """Manually pull external changes from Excel into SQLite."""
@@ -591,7 +671,7 @@ class DatabaseManager:
             cur_mtime = target_path.stat().st_mtime
         except Exception:
             return False, 0
-        if last_mtime > 0.0 and cur_mtime <= last_mtime + 0.05:
+        if last_mtime > 0.0 and abs(cur_mtime - last_mtime) <= 0.05:
             return False, 0
         ok, changes, _ = self.sync_from_excel(str(target_path))
         return ok, changes
@@ -611,7 +691,7 @@ class DatabaseManager:
                 last_mtime = float(baseline.get("excel_mtime", 0.0) or 0.0)
                 cur_mtime = target_path.stat().st_mtime
                 pulled_count = 0
-                if not baseline or cur_mtime > last_mtime + 0.05:
+                if not baseline or abs(cur_mtime - last_mtime) > 0.05:
                     pulled_count = self._pull_excel_changes_locked(target_path)
 
                 # 2. Write authoritative merged SQLite week state back to Excel
@@ -621,6 +701,7 @@ class DatabaseManager:
                     return False, tr("db_excel_not_found", lang, path=target_path)
 
                 start_of_week, week_dates = self._get_week_dates()
+                written = set()  # the ticks that are really put into the sheet
                 for day_offset, cur_date_str in enumerate(week_dates):
                     col_idx = 4 + day_offset  # Col D=Mon, ..., J=Sun
                     checks = self.get_checks_for_date(cur_date_str)
@@ -628,6 +709,9 @@ class DatabaseManager:
                         row_idx = habit_id + 4  # Habit 1 is row 5
                         is_checked = checks.get(habit_id, {}).get("status", 0) == 1
                         ws_track.cell(row=row_idx, column=col_idx, value=1 if is_checked else "")
+                        if is_checked:
+                            written.add((day_offset, habit_id))
+                sheet_id = self._write_stamp(wb, ws_track, start_of_week, written)
 
                 now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
 
@@ -669,8 +753,8 @@ class DatabaseManager:
 
                 wb.save(target_path)
                 new_mtime = target_path.stat().st_mtime
-                merged_matrix = self._get_week_matrix_from_sqlite(week_dates)
-                self._save_baseline(start_of_week.isoformat(), merged_matrix, new_mtime)
+                self._save_baseline(start_of_week.isoformat(), {f"{week_dates[d]}:{hid}": 1 for d, hid in written},
+                                    new_mtime, self._workbook_id(target_path, wb), sheet_id)
 
                 suffix = tr("db_sync_pulled", lang, count=pulled_count) if pulled_count else ""
                 return True, tr("db_sync_ok", lang, name=target_path.name, suffix=suffix)
@@ -693,11 +777,20 @@ class DatabaseManager:
         with EXCEL_LOCK:
             wb = None
             try:
+                old_mtime = target_path.stat().st_mtime
                 wb = openpyxl.load_workbook(target_path)
                 ws_rev = self._find_sheet(wb, "review")
                 if ws_rev is not None:
                     ws_rev["B17"].value = report_text
                 wb.save(target_path)
+                # This save is the app's own: without the new time the next sync would take it for an edit by the
+                # user. If the user did edit the file since the last sync, that edit must still be pulled.
+                baseline = self._load_baseline()
+                file_id = self._workbook_id(target_path, wb)
+                if (isinstance(baseline.get("matrix"), dict) and baseline.get("file", file_id) == file_id
+                        and abs(old_mtime - float(baseline.get("excel_mtime", 0.0) or 0.0)) <= 0.05):
+                    baseline["excel_mtime"] = target_path.stat().st_mtime
+                    self.set_setting("sync_baseline", json.dumps(baseline))
                 return True, tr("db_rev_ok", lang, name=target_path.name)
             except PermissionError:
                 return False, tr("db_rev_locked", lang)

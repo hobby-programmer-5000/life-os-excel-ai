@@ -41,6 +41,16 @@ def _redact_token(text, token: str = "") -> str:
     return text.replace(token, "***") if token else text
 
 
+def _sent_day(message: dict) -> datetime.date:
+    """Local day on which a message was sent. Telegram keeps messages while the app is off, so it can be past.
+    Never later than this PC's own day; without a usable date it is this PC's day."""
+    today = datetime.date.today()
+    try:
+        return min(datetime.date.fromtimestamp(message["date"]), today)
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return today
+
+
 class TelegramBotRunner:
     """Zero-dependency Telegram Bot API long-polling runner (desktop + standalone compatible)."""
     API_BASE = "https://api.telegram.org/bot{token}/{method}"
@@ -91,7 +101,7 @@ class TelegramBotRunner:
     def _build_status_text(self) -> str:
         return build_bot_status_text(self.db, self.engine)
 
-    def handle_text_message(self, text: str) -> str:
+    def handle_text_message(self, text: str, today: datetime.date = None) -> str:
         """Process a single incoming text message or command and return localized reply text."""
         return process_bot_message(
             self.db,
@@ -100,9 +110,11 @@ class TelegramBotRunner:
             channel="Telegram Bot",
             on_checkin=self.on_checkin,
             prefer_bang=False,
+            today=today,
         )
 
-    def handle_update_message(self, chat_id, text: str, chat_type: str = "private") -> str:
+    def handle_update_message(self, chat_id, text: str, chat_type: str = "private",
+                              today: datetime.date = None) -> str:
         """Owner check for one incoming message: only the chat saved as telegram_chat_id is processed.
         While no chat ID is saved, the sender of a private chat is only told their own chat ID. Groups and channels
         are not told theirs: saving a group's ID would let every member of that group write records.
@@ -112,7 +124,7 @@ class TelegramBotRunner:
             if allowed or chat_type != "private":
                 return ""
             return tr("tg_chat_id_hint", self.db.get_language(), chat_id=chat_id)
-        return self.handle_text_message(text)
+        return self.handle_text_message(text, today=today)
 
     def _poll_loop(self):
         ok, info = self.verify_token(self.token, lang=self.db.get_language())
@@ -138,7 +150,8 @@ class TelegramBotRunner:
                         chat_id = chat.get("id")
                         text = message.get("text")
                         if chat_id and text:
-                            reply = self.handle_update_message(chat_id, text, str(chat.get("type") or ""))
+                            reply = self.handle_update_message(chat_id, text, str(chat.get("type") or ""),
+                                                               today=_sent_day(message))
                             if reply:
                                 self._send_reply(chat_id, reply)
                 else:

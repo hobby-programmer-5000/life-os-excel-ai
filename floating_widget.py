@@ -13,6 +13,7 @@
 import sys
 import os
 import json
+import time
 import datetime
 import tkinter as tk
 from tkinter import ttk, messagebox
@@ -92,6 +93,8 @@ class FloatingAssistantWidget:
 
         # State
         self.current_date = datetime.date.today()
+        self._seen_today = self.current_date
+        self._next_week_sheet_try = 0.0
         self.current_nudge_habit_id = None
         self._full_checklist_win = None
         self._keyword_help_win = None
@@ -691,6 +694,31 @@ class FloatingAssistantWidget:
         self.current_date = datetime.date.today()
         self._refresh_date_display()
 
+    def _follow_new_day(self):
+        """After midnight a widget that showed "today" moves on to the new day. A day the user went to stays."""
+        today = datetime.date.today()
+        if today == self._seen_today:
+            return
+        was_on_today = self.current_date == self._seen_today
+        self._seen_today = today
+        if was_on_today:
+            self.current_date = today
+        self._refresh_date_display()
+        if was_on_today:
+            self.trigger_nudge()  # the old question was about the old day
+
+    def _start_new_week_in_excel(self):
+        """In a new week put the new week into the sheet, so that nobody goes on ticking the old one.
+        While Excel holds the file this fails; it is tried again once a minute."""
+        if (self.db.get_setting("auto_sync_excel") != "true" or time.monotonic() < self._next_week_sheet_try
+                or not self.db.sheet_is_of_a_past_week()):
+            return
+        self._next_week_sheet_try = time.monotonic() + 60
+        ok, msg = self.db.sync_to_excel()
+        if ok:
+            self._set_status(msg)
+            self._refresh_date_display()
+
     def _refresh_date_display(self):
         today = datetime.date.today()
         diff = (self.current_date - today).days
@@ -893,8 +921,8 @@ class FloatingAssistantWidget:
         except Exception:
             pass
 
-    def toggle_habit(self, habit_id: int):
-        date_str = self.current_date.isoformat()
+    def toggle_habit(self, habit_id: int, date_str: str = None):
+        date_str = date_str or self.current_date.isoformat()
         self.db.toggle_check(date_str, habit_id)
         self._sync_local_seq()
         if self.db.get_setting("auto_sync_excel") == "true":
@@ -950,6 +978,7 @@ class FloatingAssistantWidget:
         self.root.after(mins * 60 * 1000, self._on_periodic_nudge_timer)
 
     def _on_periodic_nudge_timer(self):
+        self._follow_new_day()
         self.trigger_nudge(is_auto=True)
         if self.root.winfo_viewable():
             self.root.deiconify()
@@ -961,11 +990,14 @@ class FloatingAssistantWidget:
 
     def _poll_remote_sync(self):
         try:
+            self._follow_new_day()
             ok_x, excel_changes = self.db.check_and_pull_excel_if_modified()
             if ok_x and excel_changes > 0:
                 self._sync_local_seq()
                 self._set_status(self._t("status_excel_pulled", count=excel_changes))
                 self._refresh_date_display()
+
+            self._start_new_week_in_excel()
 
             seq, evt = self.db.get_sync_state()
             if seq != self._last_sync_seq:
@@ -1178,8 +1210,9 @@ class FloatingAssistantWidget:
 
             def make_handler(target_hid, b_widget, l_widget):
                 def _do_toggle():
-                    self.toggle_habit(target_hid)
-                    now_checks = self.db.get_checks_for_date(self.current_date.isoformat())
+                    # The day this window shows; the main widget may have moved to another one
+                    self.toggle_habit(target_hid, date_str)
+                    now_checks = self.db.get_checks_for_date(date_str)
                     now_done = now_checks.get(target_hid, {}).get("status", 0) == 1
                     b_widget.config(
                         image=ico_done_chk if now_done else ico_todo_chk,
@@ -1189,7 +1222,7 @@ class FloatingAssistantWidget:
                     )
                     l_widget.config(fg=self.c_muted if now_done else self.c_text)
                     c_cnt = sum(1 for x in range(1, 36) if now_checks.get(x, {}).get("status", 0) == 1)
-                    header_lbl.config(text=self._t("full_header", date=self.current_date.isoformat(), done=c_cnt))
+                    header_lbl.config(text=self._t("full_header", date=date_str, done=c_cnt))
                 return _do_toggle
 
             h_func = make_handler(hid, btn_chk, lbl_title)
@@ -1984,6 +2017,7 @@ class FloatingAssistantWidget:
             self.on_minimize_to_tray()
 
     def show_window(self):
+        self._follow_new_day()
         self.root.deiconify()
         self.root.lift()
         self.root.focus_force()
